@@ -1,0 +1,3 @@
+Lowered minimum Android version to 7.0 (API 24) and updated target SDK to 16 (API 36).
+
+Added 32-bit x86 ABI support, CPU core affinity (a key) in bundled htop, clipboard screen snapshots (CPY), ESC/double-Back exit protection, and background PTY pause/resume (SIGSTOP/SIGCONT). Replaced Shizuku Binder byte streaming with kernel pipe I/O and switched to a zero-allocation ANSI parser with dirty-row rendering.

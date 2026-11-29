@@ -1,5 +1,6 @@
 package com.andrewchqng.htop.shizuku;
 
+import android.os.ParcelFileDescriptor;
 import com.andrewchqng.htop.shizuku.IShizukuPtyCallback;
 
 interface IShizukuPtyService {
@@ -10,10 +11,12 @@ interface IShizukuPtyService {
         int cols,
         int xpixel,
         int ypixel,
+        in ParcelFileDescriptor stdinRead,
+        in ParcelFileDescriptor stdoutWrite,
         IShizukuPtyCallback callback
     ) = 1;
-    void write(in byte[] data) = 2;
-    void resize(int rows, int cols, int xpixel, int ypixel) = 3;
+    void resize(int rows, int cols, int xpixel, int ypixel) = 2;
+    void setPaused(boolean paused) = 3;
     void stopSession() = 4;
     int getUid() = 5;
     void destroy() = 16777114;

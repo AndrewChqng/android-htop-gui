@@ -21,6 +21,7 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
     var onSpecialKeyCode: ((Int) -> Unit)? = null
     var onToggleKeyboard: (() -> Unit)? = null
     var onZoomDelta: ((Float) -> Unit)? = null
+    var onCopyRequested: (() -> Unit)? = null
     var onRestartRequested: (() -> Unit)? = null
     var onSelectMonitorMode: ((MonitorMode) -> Unit)? = null
     var onSelectBackend: ((ExecutionBackend) -> Unit)? = null
@@ -96,6 +97,7 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
         addKeyCodeButton("F9", KeyEvent.KEYCODE_F9)
         addKeyCodeButton("F10", KeyEvent.KEYCODE_F10)
 
+        addActionButton("CPY") { onCopyRequested?.invoke() }
         addActionButton("A-") { onZoomDelta?.invoke(-1f) }
         addActionButton("A+") { onZoomDelta?.invoke(+1f) }
         addActionButton("↻") { onRestartRequested?.invoke() }
@@ -172,8 +174,15 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
         button.setTextColor(textColor)
     }
 
-    private fun makeButton(label: String): TextView {
-        val btn = TextView(context).apply {
+    private class RepeatableKeyButton(context: Context) : TextView(context) {
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+
+    private fun <T : TextView> makeButton(label: String, btn: T): T {
+        btn.apply {
             text = label
             setTextColor(0xFFE6EDF3.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -193,6 +202,8 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
         return btn
     }
 
+    private fun makeButton(label: String): TextView = makeButton(label, TextView(context))
+
     private fun addActionButton(label: String, onClick: () -> Unit): TextView {
         val btn = makeButton(label)
         btn.setOnClickListener { onClick() }
@@ -210,7 +221,7 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
     }
 
     private fun addRepeatableKeyButton(label: String, keyCode: Int) {
-        val btn = makeButton(label)
+        val btn = makeButton(label, RepeatableKeyButton(context))
         val repeater = object : Runnable {
             override fun run() {
                 onSpecialKeyCode?.invoke(keyCode)
@@ -226,7 +237,13 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
                     v.postDelayed(repeater, 320L)
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    v.removeCallbacks(repeater)
+                    v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
                     v.removeCallbacks(repeater)
                     true

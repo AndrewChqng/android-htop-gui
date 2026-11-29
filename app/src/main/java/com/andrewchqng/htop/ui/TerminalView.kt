@@ -38,6 +38,12 @@ class TerminalView @JvmOverloads constructor(
     var emulator: TerminalEmulator? = null
         set(value) {
             field = value
+            snapValid = false
+            if (value != null) {
+                synchronized(value.lock) {
+                    ensureSnapshotCapacity(value.buffer.cols, value.buffer.rows)
+                }
+            }
             updateTerminalGridSize()
             invalidate()
         }
@@ -93,7 +99,8 @@ class TerminalView @JvmOverloads constructor(
 
     private val redrawScheduled = AtomicBoolean(false)
 
-    // Reusable snapshot buffers so onDraw never holds emulator.lock while calling Canvas
+    // Reusable snapshot buffers so onDraw never allocates or holds emulator.lock during Canvas
+    private var snapValid = false
     private var snapCols = 0
     private var snapRows = 0
     private var snapChars = IntArray(0)
@@ -133,6 +140,24 @@ class TerminalView @JvmOverloads constructor(
         isFocusable = true
         isFocusableInTouchMode = true
         recomputeMetrics()
+        ensureSnapshotCapacity(terminalCols, terminalRows)
+    }
+
+    private fun ensureSnapshotCapacity(cols: Int, rows: Int) {
+        val safeCols = cols.coerceAtLeast(1)
+        val safeRows = rows.coerceAtLeast(1)
+        val total = safeCols * safeRows
+        if (snapChars.size < total) {
+            snapChars = IntArray(total)
+            snapFg = IntArray(total)
+            snapBg = IntArray(total)
+            snapAttrs = IntArray(total)
+            snapValid = false
+        }
+        val minScratch = safeCols * 2
+        if (rowCharScratch.size < minScratch) {
+            rowCharScratch = CharArray(minScratch)
+        }
     }
 
     fun notifyScreenUpdated() {
@@ -183,7 +208,9 @@ class TerminalView @JvmOverloads constructor(
             height != lastReportedHeight
         terminalCols = newCols
         terminalRows = newRows
+        ensureSnapshotCapacity(newCols, newRows)
         emulator?.resize(newCols, newRows)
+        snapValid = false
         if (changed) {
             hasReportedSize = true
             lastReportedWidth = width
@@ -205,32 +232,35 @@ class TerminalView @JvmOverloads constructor(
 
         synchronized(emu.lock) {
             val buf = emu.buffer
-            cols = buf.cols
-            rows = buf.rows
+            val bufCols = buf.cols
+            val bufRows = buf.rows
+            if (bufCols <= 0 || bufRows <= 0 || bufCols * bufRows > snapChars.size) {
+                return
+            }
+            cols = bufCols
+            rows = bufRows
             cursorRow = buf.cursorRow
             cursorCol = buf.cursorCol
             cursorVisible = buf.cursorVisible
-            val total = cols * rows
-            if (snapChars.size < total) {
-                snapChars = IntArray(total)
-                snapFg = IntArray(total)
-                snapBg = IntArray(total)
-                snapAttrs = IntArray(total)
-            }
+            val forceAll = !snapValid || snapCols != cols || snapRows != rows
             snapCols = cols
             snapRows = rows
             val scr = buf.active
-            scr.chars.copyInto(snapChars, 0, 0, total)
-            scr.fg.copyInto(snapFg, 0, 0, total)
-            scr.bg.copyInto(snapBg, 0, 0, total)
-            scr.attrs.copyInto(snapAttrs, 0, 0, total)
+            for (r in 0 until rows) {
+                if (forceAll || buf.isRowDirty(r)) {
+                    val off = r * cols
+                    scr.chars.copyInto(snapChars, off, off, off + cols)
+                    scr.fg.copyInto(snapFg, off, off, off + cols)
+                    scr.bg.copyInto(snapBg, off, off, off + cols)
+                    scr.attrs.copyInto(snapAttrs, off, off, off + cols)
+                }
+            }
+            buf.clearDirty()
+            snapValid = true
         }
 
-        if (cols <= 0 || rows <= 0) {
+        if (cols <= 0 || rows <= 0 || rowCharScratch.size < cols * 2) {
             return
-        }
-        if (rowCharScratch.size < cols * 2) {
-            rowCharScratch = CharArray(cols * 2)
         }
 
         for (r in 0 until rows) {

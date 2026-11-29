@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Wrapper around the third_party/android-htop (arter97/android-htop) git submodule.
-# Builds self-contained htop binaries for all app ABIs (arm64-v8a, armeabi-v7a, x86_64),
+# Builds self-contained htop binaries for all app ABIs (arm64-v8a, armeabi-v7a, x86_64, x86),
 # enforces reproducible build flags (-ffile-prefix-map, SOURCE_DATE_EPOCH) and SHA-256
 # source tarball verification, verifies 16 KB ELF LOAD alignment on 64-bit ABIs,
 # installs them into app/src/main/jniLibs/<abi>/libhtop_bundled.so, and records build
@@ -50,8 +50,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-export ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64}"
-export API="${API:-26}"
+export ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
+export API="${API:-24}"
 export WORK="$WORK_DIR"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
 
@@ -99,11 +99,43 @@ fi
 
 mkdir -p "$WORK_DIR"
 
-# Inject reproducible path-mapping flags into autoconf configure runs via CONFIG_SITE
-# without modifying the upstream third_party/android-htop submodule.
+# Provide a compat <langinfo.h> shim when targeting Android API < 26 so ncurses and htop
+# retain full UTF-8 CODESET detection without calling nl_langinfo@LIBC_O.
+COMPAT_INC_DIR="$WORK_DIR/compat-include"
+mkdir -p "$COMPAT_INC_DIR"
+cat > "$COMPAT_INC_DIR/langinfo.h" <<'EOF'
+#ifndef ANDROID_HTOP_COMPAT_LANGINFO_H
+#define ANDROID_HTOP_COMPAT_LANGINFO_H
+#ifdef __clang__
+#pragma clang system_header
+#endif
+#include_next <langinfo.h>
+
+#if defined(__ANDROID__) && defined(__ANDROID_API__) && (__ANDROID_API__ < 26)
+#include <stdlib.h>
+
+static inline char *nl_langinfo(nl_item __item) {
+    static char __utf8[] = "UTF-8";
+    static char __ascii[] = "ASCII";
+    static char __empty[] = "";
+    if (__item == CODESET) {
+        return (MB_CUR_MAX == 1) ? __ascii : __utf8;
+    }
+    return __empty;
+}
+#endif
+
+#endif
+EOF
+
+# Inject compat include and reproducible path-mapping flags into autoconf configure runs via
+# CONFIG_SITE without modifying the upstream third_party/android-htop submodule.
 CONFIG_SITE_FILE="$WORK_DIR/config.site"
 cat > "$CONFIG_SITE_FILE" <<EOF
-CFLAGS="\${CFLAGS:-} -ffile-prefix-map=$WORK_DIR=/build -fdebug-prefix-map=$WORK_DIR=/build"
+CFLAGS="\${CFLAGS:-} -isystem $COMPAT_INC_DIR -ffile-prefix-map=$WORK_DIR=/build -fdebug-prefix-map=$WORK_DIR=/build"
+if [ "\${PACKAGE_NAME:-}" = "htop" ]; then
+  enable_affinity=yes
+fi
 EOF
 export CONFIG_SITE="$CONFIG_SITE_FILE"
 

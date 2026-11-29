@@ -18,17 +18,17 @@ android {
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 5
-        versionName = "1.3.0"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 6
+        versionName = "1.4.0"
     }
 
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
             isUniversalApk = true
         }
     }
@@ -89,6 +89,14 @@ android {
         includeInBundle = false
     }
 
+    lint {
+        disable += setOf(
+            "AndroidGradlePluginVersion",
+            "GradleDependency",
+            "NewerVersionAvailable",
+        )
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
@@ -108,12 +116,25 @@ android {
 
 val ensureBundledHtop = tasks.register<Exec>("ensureBundledHtop") {
     val jniDir = layout.projectDirectory.dir("src/main/jniLibs").asFile
-    val requiredAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    val versionsFile = rootProject.file("third_party/VERSIONS.txt")
+    val requiredAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    val targetApi = (android.defaultConfig.minSdk ?: 24).toString()
     val forceFromSource = providers.gradleProperty("buildBundledHtopFromSource")
         .map { it.equals("true", ignoreCase = true) }
         .getOrElse(false)
+    if (System.getenv("API").isNullOrBlank()) {
+        environment("API", targetApi)
+    }
     onlyIf {
-        forceFromSource || requiredAbis.any { abi ->
+        val recordedApi = if (versionsFile.exists()) {
+            versionsFile.readLines()
+                .firstOrNull { it.startsWith("api=") }
+                ?.substringAfter("api=")
+                ?.trim()
+        } else {
+            null
+        }
+        forceFromSource || recordedApi != targetApi || requiredAbis.any { abi ->
             !File(jniDir, "$abi/libhtop_bundled.so").exists()
         }
     }

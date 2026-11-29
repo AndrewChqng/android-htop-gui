@@ -4,6 +4,7 @@ interface TerminalSession {
     fun start(rows: Int, cols: Int, xpixel: Int, ypixel: Int): Boolean
     fun write(bytes: ByteArray)
     fun resize(rows: Int, cols: Int, xpixel: Int, ypixel: Int)
+    fun setPaused(paused: Boolean)
     fun isRunning(): Boolean
     fun close()
 }

@@ -81,7 +81,7 @@ jobs:
       - name: Build and install bundled htop binaries via submodule wrapper
         if: steps.check.outputs.rebuild == 'true'
         env:
-          ABIS: "arm64-v8a armeabi-v7a x86_64"
+          ABIS: "arm64-v8a armeabi-v7a x86_64 x86"
           HTOP_VERSION: ${{ steps.check.outputs.htop_version }}
           NCURSES_VERSION: ${{ inputs.ncurses_version }}
         run: |

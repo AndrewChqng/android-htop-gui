@@ -20,12 +20,12 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
   - **`USER` (Non-Root)**: Unprivileged app sandbox execution (Android 10–17 W^X compliant via `jniLibs` native library extraction).
 - **3 Process Monitor Binaries (`HTOP` / `BND` / `TOP`)**:
   - **`HTOP` (System `htop`, default)**: Launches the ROM's built-in `htop` (`/system_ext/bin/htop` on LineageOS, `/system/bin/htop`, `/system/xbin/htop`, `/data/local/tmp/htop`, or Termux `htop`).
-  - **`BND` (Bundled `htop 3.5.3` via [`arter97/android-htop`](https://github.com/arter97/android-htop))**: Self-contained Android `htop` executable (`libhtop_bundled.so`) with compiled-in `ncurses` terminfo fallbacks (`xterm-256color`, `vt100`, etc.) — works on stock ROMs with zero external dependencies and **no `INTERNET` permission**.
-  - **`TOP` (System `top`)**: Launches Android's built-in `/system/bin/top -d 1`.
-- **Touch, Mouse & Keyboard TUI Control**:
+- **`BND` (Bundled `htop 3.5.3` via [`arter97/android-htop`](https://github.com/arter97/android-htop))**: Self-contained Android `htop` executable (`libhtop_bundled.so`) with CPU core affinity (`a` key) and compiled-in `ncurses` terminfo fallbacks (`xterm-256color`, `vt100`, etc.) — works on stock ROMs with zero external dependencies and **no `INTERNET` permission**.
+- **`TOP` (System `top`)**: Launches Android's built-in `/system/bin/top -d 1`.
+- **Touch, Mouse, Lifecycle & Keyboard TUI Control**:
   - **Touch**: Tap any process row, column header (to sort by `CPU%`, `MEM%`, `PID`, `TIME+`), or `F1`–`F10` footer key (`SGR 1006` mouse reporting); drag vertically to scroll; drag horizontally to pan command lines; pinch-to-zoom font size (`7sp`–`28sp`) with live `TIOCSWINSZ` / `SIGWINCH` terminal reflow.
-  - **Extra-Keys Toolbar**: Leading **`ROOT`/`SHZ`/`USER`** and **`HTOP`/`BND`/`TOP`** popup pickers, virtual keyboard toggle (`KB`), `ESC`, `TAB`, sticky `CTRL`, auto-repeating arrow keys (`←`/`↓`/`↑`/`→`), `/`, `\`, `SPC`, `PGUP`, `PGDN`, `HOME`, `END`, `F1`–`F10`, font zoom (`A-`/`A+`), and session restart (`↻`).
-  - **Hardware Peripherals**: Full USB/Bluetooth keyboard (`F1`–`F12`, `Ctrl`/`Alt`/`Shift` combos) and mouse click + scroll wheel (`AXIS_VSCROLL`/`AXIS_HSCROLL`) support for Android tablets, foldables, DeX, and desktop mode.
+  - **Extra-Keys Toolbar**: Leading **`ROOT`/`SHZ`/`USER`** and **`HTOP`/`BND`/`TOP`** popup pickers, virtual keyboard toggle (`KB`), `ESC`, `TAB`, sticky `CTRL`, auto-repeating arrow keys (`←`/`↓`/`↑`/`→`), `/`, `\`, `SPC`, `PGUP`, `PGDN`, `HOME`, `END`, `F1`–`F10`, clipboard snapshot (`CPY`), font zoom (`A-`/`A+`), and session restart (`↻`).
+  - **Hardware Peripherals & Navigation**: Full USB/Bluetooth keyboard (`F1`–`F12`, `Ctrl`/`Alt`/`Shift` combos), mouse click + scroll wheel (`AXIS_VSCROLL`/`AXIS_HSCROLL`), Back sends `ESC` first (double-Back exits), and background pause (`SIGSTOP`/`SIGCONT`) avoids battery drain when minimized.
 
 ---
 
@@ -47,8 +47,8 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
 
 ### Android Requirements
 
-- **Minimum Android version:** Android 8.0 (API 26)
-- **Target Android version:** Android 15 (API 35)
+- **Minimum Android version:** Android 7.0 (API 24)
+- **Target Android version:** Android 16 (API 36)
 - **Compile SDK:** Android 16 (API 36)
 
 Root and Shizuku features require an appropriately configured root solution or
@@ -63,11 +63,12 @@ Download the latest v2/v3-signed package from [**GitHub Releases**](https://gith
 
 | Package | Size | Target Devices |
 | :--- | :---: | :--- |
-| `android-htop-gui-v*-arm64-v8a-release.apk` | ~396 KB | Modern 64-bit ARM phones & tablets (`arm64-v8a`) |
-| `android-htop-gui-v*-armeabi-v7a-release.apk` | ~374 KB | 32-bit ARM devices (`armeabi-v7a`) |
-| `android-htop-gui-v*-x86_64-release.apk` | ~400 KB | `x86_64` tablets, ChromeOS, Waydroid & Android emulators |
-| `android-htop-gui-v*-universal-release.apk` | ~922 KB | Universal standalone APK containing all ABIs |
-| `android-htop-gui-v*-release.apks` | ~961 KB | Split APK Set archive for Obtainium, SAI, App Manager & `bundletool` |
+| `android-htop-gui-v*-arm64-v8a-release.apk` | ~399 KB | Modern 64-bit ARM phones & tablets (`arm64-v8a`) |
+| `android-htop-gui-v*-armeabi-v7a-release.apk` | ~376 KB | 32-bit ARM devices (`armeabi-v7a`) |
+| `android-htop-gui-v*-x86_64-release.apk` | ~402 KB | `x86_64` tablets, ChromeOS, Waydroid & Android emulators |
+| `android-htop-gui-v*-x86-release.apk` | ~398 KB | Legacy 32-bit `x86` tablets & Android emulators |
+| `android-htop-gui-v*-universal-release.apk` | ~1.2 MB | Universal standalone APK containing all ABIs |
+| `android-htop-gui-v*-release.apks` | ~1.3 MB | Split APK Set archive for Obtainium, SAI, App Manager & `bundletool` |
 
 ---
 
@@ -123,7 +124,7 @@ adb shell am start -n com.andrewchqng.htop/.MainActivity --es backend shizuku --
   - Opens `/dev/ptmx` with `TIOCSWINSZ`, `IUTF8`, 16 KB page-size alignment (`-Wl,-z,max-page-size=16384`), and clean FD/signal hygiene before `execve("/system/bin/sh", ...)`.
   - Dedicated reader, writer, and `waitpid` threads keep UI rendering and touch callbacks lock-free.
 - **Shizuku `UserService` IPC ([`ShizukuPtyService.kt`](app/src/main/java/com/andrewchqng/htop/shizuku/ShizukuPtyService.kt), [`ShizukuPtySession.kt`](app/src/main/java/com/andrewchqng/htop/shizuku/ShizukuPtySession.kt))**:
-  - Runs the native PTY bridge inside Shizuku's privileged process over Binder AIDL with automatic death-recipient cleanup.
+  - Opens the PTY inside Shizuku's privileged process and bridges I/O over `ParcelFileDescriptor` kernel pipes (`PtyNative.bridgeFd`) with zero per-chunk Binder marshalling and automatic death-recipient cleanup.
 - **Command & Environment Builder ([`HtopCommandBuilder.kt`](app/src/main/java/com/andrewchqng/htop/pty/HtopCommandBuilder.kt))**:
   - Exports `TERM=xterm-256color`, `COLORTERM=truecolor`, `LANG=C.UTF-8`, auto-detects device `TERMINFO` (`/system_ext/etc/terminfo`, `/system/etc/terminfo`, Termux), and sets `XDG_CONFIG_HOME` so `htoprc` preferences persist across sessions.
   - Uses `stty raw -echo` + `su -i -c` on MagiskSU (falling back to `su -c`) so `SIGWINCH` window resizes and raw escape sequences propagate cleanly.
@@ -135,7 +136,7 @@ adb shell am start -n com.andrewchqng.htop/.MainActivity --es backend shizuku --
 
 ## Rebuilding & Auto-Updating Bundled `htop`
 
-[`arter97/android-htop`](https://github.com/arter97/android-htop) is mounted as a Git submodule at `third_party/android-htop` and invoked through [`scripts/build-bundled-htop.sh`](scripts/build-bundled-htop.sh), which cross-compiles static `ncurses` + `htop` for `arm64-v8a`, `armeabi-v7a`, and `x86_64`, verifies 16 KB ELF page alignment, installs `app/src/main/jniLibs/<abi>/libhtop_bundled.so`, and writes [`third_party/VERSIONS.txt`](third_party/VERSIONS.txt).
+[`arter97/android-htop`](https://github.com/arter97/android-htop) is mounted as a Git submodule at `third_party/android-htop` and invoked through [`scripts/build-bundled-htop.sh`](scripts/build-bundled-htop.sh), which cross-compiles static `ncurses` + `htop` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`, verifies 16 KB ELF page alignment, installs `app/src/main/jniLibs/<abi>/libhtop_bundled.so`, and writes [`third_party/VERSIONS.txt`](third_party/VERSIONS.txt).
 
 - **Automated CI Sync**: [`.github/workflows/update-bundled-htop.yml`](.github/workflows/update-bundled-htop.yml) runs daily (and on `workflow_dispatch`) to check for new `arter97/android-htop` commits or upstream `htop-dev/htop` releases, rebuilds all `jniLibs`, runs unit tests, and commits updates to `main`.
 - **Local Rebuild**:
@@ -151,7 +152,7 @@ ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/28.2.13676358 \
 
 Requirements: Android SDK (`compileSdk 36`, NDK `28.2.13676358`, CMake `3.22.1`), JDK 21, `adb`.
 
-Builds output per-ABI split APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and a combined `universal` APK under `app/build/outputs/apk/<buildType>/`, plus a single-variant `app-<buildType>.apks` archive under `app/build/outputs/apks/<buildType>/` when signing is configured:
+Builds output per-ABI split APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and a combined `universal` APK under `app/build/outputs/apk/<buildType>/`, plus a single-variant `app-<buildType>.apks` archive under `app/build/outputs/apks/<buildType>/` when signing is configured:
 
 ```bash
 git clone --recurse-submodules https://github.com/AndrewChqng/android-htop-gui.git

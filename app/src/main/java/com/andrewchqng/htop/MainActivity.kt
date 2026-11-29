@@ -1,11 +1,16 @@
 package com.andrewchqng.htop
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -15,10 +20,15 @@ import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
 import com.andrewchqng.htop.pty.BackendSelector
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.HtopCommandBuilder
@@ -52,6 +62,8 @@ class MainActivity : Activity() {
     private var lastRows = 0
     private var lastWidthPx = 0
     private var lastHeightPx = 0
+    private var lastBackPressMs = 0L
+    private var backCallback: Any? = null
 
     private val shizukuPermissionListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -215,7 +227,58 @@ class MainActivity : Activity() {
         }
 
         wireCallbacks(prefs)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback { handleBackNavigation() }
+            backCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
         terminalView.requestFocus()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val active = session
+        if (active != null && active.isRunning()) {
+            active.setPaused(false)
+            if (lastRows > 0 && lastCols > 0) {
+                active.resize(lastRows, lastCols, lastWidthPx, lastHeightPx)
+            }
+        }
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) {
+            session?.setPaused(true)
+        }
+        super.onStop()
+    }
+
+    @SuppressLint("GestureBackNavigation")
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            super.onBackPressed()
+            return
+        }
+        handleBackNavigation()
+    }
+
+    private fun handleBackNavigation() {
+        if (session?.isRunning() != true || exitBanner.isVisible) {
+            finish()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBackPressMs < BACK_EXIT_WINDOW_MS) {
+            finish()
+        } else {
+            lastBackPressMs = now
+            session?.write(byteArrayOf(0x1B))
+            Toast.makeText(this, R.string.toast_press_back_to_exit, Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -225,23 +288,23 @@ class MainActivity : Activity() {
         val requestedMode = parseRequestedMode(intent)
         if ((requestedBackend != null || requestedMode != null) && hasStartedOnce) {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            val editor = prefs.edit()
-            if (requestedMode != null) {
-                val bundledPath = resolveBundledHtopPath()
-                val effectiveMode = if (requestedMode == MonitorMode.BUNDLED_HTOP && bundledPath == null) {
-                    MonitorMode.HTOP
-                } else {
-                    requestedMode
+            prefs.edit {
+                if (requestedMode != null) {
+                    val bundledPath = resolveBundledHtopPath()
+                    val effectiveMode = if (requestedMode == MonitorMode.BUNDLED_HTOP && bundledPath == null) {
+                        MonitorMode.HTOP
+                    } else {
+                        requestedMode
+                    }
+                    monitorMode = effectiveMode
+                    putString(KEY_MONITOR_MODE, effectiveMode.name)
+                    extraKeysBar.setMonitorMode(effectiveMode, bundledPath != null)
                 }
-                monitorMode = effectiveMode
-                editor.putString(KEY_MONITOR_MODE, effectiveMode.name)
-                extraKeysBar.setMonitorMode(effectiveMode, bundledPath != null)
+                if (requestedBackend != null) {
+                    activeBackend = requestedBackend
+                    putString(KEY_BACKEND, requestedBackend.name)
+                }
             }
-            if (requestedBackend != null) {
-                activeBackend = requestedBackend
-                editor.putString(KEY_BACKEND, requestedBackend.name)
-            }
-            editor.apply()
             startSession(requestedBackend ?: activeBackend)
         }
     }
@@ -252,7 +315,7 @@ class MainActivity : Activity() {
         }
 
         terminalView.onFontSizeChanged = { newSize ->
-            prefs.edit().putFloat(KEY_FONT_SP, newSize).apply()
+            prefs.edit { putFloat(KEY_FONT_SP, newSize) }
         }
 
         terminalView.onGridSizeChanged = { rows, cols, widthPx, heightPx ->
@@ -303,7 +366,11 @@ class MainActivity : Activity() {
         extraKeysBar.onZoomDelta = { delta ->
             val next = (terminalView.fontSizeSp + delta).coerceIn(7f, 28f)
             terminalView.fontSizeSp = next
-            prefs.edit().putFloat(KEY_FONT_SP, next).apply()
+            prefs.edit { putFloat(KEY_FONT_SP, next) }
+        }
+
+        extraKeysBar.onCopyRequested = {
+            copySnapshotToClipboard()
         }
 
         extraKeysBar.onRestartRequested = {
@@ -342,9 +409,23 @@ class MainActivity : Activity() {
             .takeIf { it.exists() }
             ?.absolutePath
 
+    private fun copySnapshotToClipboard() {
+        val snapshot = emulator?.let { emu ->
+            synchronized(emu.lock) { emu.buffer.snapshotText() }
+        }.orEmpty()
+        if (snapshot.isEmpty()) {
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("htop", snapshot))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(this, R.string.toast_copied_snapshot, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun selectBackend(prefs: android.content.SharedPreferences, backend: ExecutionBackend) {
         activeBackend = backend
-        prefs.edit().putString(KEY_BACKEND, backend.name).apply()
+        prefs.edit { putString(KEY_BACKEND, backend.name) }
         startSession(backend)
     }
 
@@ -356,7 +437,7 @@ class MainActivity : Activity() {
             mode
         }
         monitorMode = effective
-        prefs.edit().putString(KEY_MONITOR_MODE, effective.name).apply()
+        prefs.edit { putString(KEY_MONITOR_MODE, effective.name) }
         extraKeysBar.setMonitorMode(effective, bundledPath != null)
         startSession(activeBackend)
     }
@@ -419,8 +500,9 @@ class MainActivity : Activity() {
 
         var createdSession: TerminalSession? = null
         val onOutput: (ByteArray, Int) -> Unit = { buf, len ->
-            newEmulator.process(buf, len)
-            terminalView.notifyScreenUpdated()
+            if (newEmulator.process(buf, len)) {
+                terminalView.notifyScreenUpdated()
+            }
         }
         val onExit: (Int) -> Unit = { code ->
             runOnUiThread {
@@ -468,6 +550,12 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backCallback as? OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+            backCallback = null
+        }
         runCatching {
             Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
             Shizuku.removeBinderReceivedListener(shizukuBinderListener)
@@ -511,5 +599,6 @@ class MainActivity : Activity() {
         private const val EXTRA_MODE = "mode"
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"
         private const val SHIZUKU_REQ_CODE = 4201
+        private const val BACK_EXIT_WINDOW_MS = 2000L
     }
 }

@@ -16,6 +16,10 @@ class PtySession(
     private val closed = AtomicBoolean(false)
     private val exitReported = AtomicBoolean(false)
     private val fdLock = Any()
+    private val pauseLock = Object()
+
+    @Volatile
+    private var paused = false
 
     @Volatile
     private var writerExecutor: ExecutorService? = null
@@ -45,6 +49,18 @@ class PtySession(
         val reader = Thread({
             val buffer = ByteArray(8192)
             while (!closed.get()) {
+                synchronized(pauseLock) {
+                    while (paused && !closed.get() && masterFd.get() >= 0) {
+                        try {
+                            pauseLock.wait()
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                    }
+                }
+                if (closed.get()) {
+                    break
+                }
                 val activeFd = masterFd.get()
                 if (activeFd < 0) {
                     break
@@ -65,6 +81,10 @@ class PtySession(
 
         Thread({
             val status = PtyNative.waitFor(pid)
+            synchronized(pauseLock) {
+                paused = false
+                pauseLock.notifyAll()
+            }
             try {
                 reader.join(150)
             } catch (_: InterruptedException) {
@@ -116,16 +136,42 @@ class PtySession(
         }
     }
 
+    override fun setPaused(paused: Boolean) {
+        if (closed.get()) {
+            return
+        }
+        val changed: Boolean
+        synchronized(pauseLock) {
+            changed = (this.paused != paused)
+            this.paused = paused
+            if (!paused) {
+                pauseLock.notifyAll()
+            }
+        }
+        if (!changed) {
+            return
+        }
+        val pid = childPid.get()
+        if (pid > 0) {
+            PtyNative.sendSignal(pid, if (paused) SIGSTOP else SIGCONT)
+        }
+    }
+
     override fun isRunning(): Boolean = !closed.get() && !exitReported.get() && childPid.get() > 0
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) {
             return
         }
+        synchronized(pauseLock) {
+            paused = false
+            pauseLock.notifyAll()
+        }
         val pid = childPid.get()
         if (pid > 0) {
             PtyNative.sendSignal(pid, SIGHUP)
             PtyNative.sendSignal(pid, SIGTERM)
+            PtyNative.sendSignal(pid, SIGCONT)
         }
         closeMasterFd()
         writerExecutor?.shutdownNow()
@@ -143,5 +189,7 @@ class PtySession(
     companion object {
         private const val SIGHUP = 1
         private const val SIGTERM = 15
+        private const val SIGCONT = 18
+        private const val SIGSTOP = 19
     }
 }

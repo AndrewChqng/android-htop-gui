@@ -4,11 +4,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import com.andrewchqng.htop.pty.PtyNative
 import com.andrewchqng.htop.pty.TerminalSession
 import rikka.shizuku.Shizuku
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class ShizukuPtySession(
     context: Context,
@@ -22,6 +25,15 @@ class ShizukuPtySession(
     private val closed = AtomicBoolean(false)
     private val exitReported = AtomicBoolean(false)
     private val sizeLock = Any()
+    private val pauseLock = Object()
+    private val stdinWriteFd = AtomicInteger(-1)
+    private val stdoutReadFd = AtomicInteger(-1)
+
+    @Volatile
+    private var paused = false
+
+    @Volatile
+    private var localWriter: ExecutorService? = null
 
     private var latestRows = 24
     private var latestCols = 80
@@ -29,13 +41,8 @@ class ShizukuPtySession(
     private var latestYPixel = 0
 
     private val aidlCallback = object : IShizukuPtyCallback.Stub() {
-        override fun onOutput(data: ByteArray, length: Int) {
-            if (!closed.get() && length > 0) {
-                outputListener(data, length.coerceAtMost(data.size))
-            }
-        }
-
         override fun onExit(exitCode: Int) {
+            closeLocalFds()
             reportExitOnce(exitCode)
         }
     }
@@ -47,7 +54,7 @@ class ShizukuPtySession(
             latestXPixel = xpixel.coerceAtLeast(0)
             latestYPixel = ypixel.coerceAtLeast(0)
         }
-        if (!ShizukuHelper.isRunning()) {
+        if (!ShizukuHelper.isRunning() || !PtyNative.ensureLoaded()) {
             return false
         }
         startWithSharedConnection(appContext, this)
@@ -68,11 +75,93 @@ class ShizukuPtySession(
             xp = latestXPixel
             yp = latestYPixel
         }
-        val started = runCatching {
-            svc.start(command, envp, r, c, xp, yp, aidlCallback)
-        }.getOrDefault(false)
-        if (!started) {
+
+        val stdinPipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: run {
             reportExitOnce(-1)
+            return
+        }
+        val stdoutPipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: run {
+            runCatching { stdinPipe[0].close() }
+            runCatching { stdinPipe[1].close() }
+            reportExitOnce(-1)
+            return
+        }
+
+        val started = try {
+            svc.start(
+                command,
+                envp,
+                r,
+                c,
+                xp,
+                yp,
+                stdinPipe[0],
+                stdoutPipe[1],
+                aidlCallback,
+            )
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { stdinPipe[0].close() }
+            runCatching { stdoutPipe[1].close() }
+        }
+
+        if (!started || closed.get()) {
+            runCatching { stdinPipe[1].close() }
+            runCatching { stdoutPipe[0].close() }
+            if (started) {
+                runCatching { svc.stopSession() }
+            }
+            reportExitOnce(-1)
+            return
+        }
+
+        val inFd = runCatching { stdinPipe[1].detachFd() }.getOrElse { -1 }
+        val outFd = runCatching { stdoutPipe[0].detachFd() }.getOrElse { -1 }
+        if (inFd < 0 || outFd < 0) {
+            if (inFd >= 0) PtyNative.closeFd(inFd)
+            if (outFd >= 0) PtyNative.closeFd(outFd)
+            runCatching { svc.stopSession() }
+            reportExitOnce(-1)
+            return
+        }
+
+        stdinWriteFd.set(inFd)
+        stdoutReadFd.set(outFd)
+        localWriter = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "htop-shz-local-write").apply { isDaemon = true }
+        }
+
+        Thread({
+            val buffer = ByteArray(8192)
+            while (!closed.get()) {
+                synchronized(pauseLock) {
+                    while (paused && !closed.get() && stdoutReadFd.get() >= 0) {
+                        try {
+                            pauseLock.wait()
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                    }
+                }
+                if (closed.get()) {
+                    break
+                }
+                val fd = stdoutReadFd.get()
+                if (fd < 0) {
+                    break
+                }
+                val n = PtyNative.readFd(fd, buffer, 0, buffer.size)
+                if (n > 0) {
+                    outputListener(buffer, n)
+                } else {
+                    break
+                }
+            }
+            closeAtomicFd(stdoutReadFd)
+        }, "htop-shz-local-read").apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -80,11 +169,20 @@ class ShizukuPtySession(
         if (closed.get() || bytes.isEmpty()) {
             return
         }
+        val writer = localWriter ?: return
+        if (writer.isShutdown) {
+            return
+        }
         val copy = bytes.copyOf()
-        ipcExecutor.execute {
-            if (closed.get() || activeSession !== this) return@execute
-            val svc = sharedService ?: return@execute
-            runCatching { svc.write(copy) }
+        try {
+            writer.execute {
+                val fd = stdinWriteFd.get()
+                if (fd >= 0 && !closed.get()) {
+                    PtyNative.writeFd(fd, copy, 0, copy.size)
+                }
+            }
+        } catch (_: Exception) {
+            // Executor already shutting down
         }
     }
 
@@ -105,17 +203,57 @@ class ShizukuPtySession(
         }
     }
 
+    override fun setPaused(paused: Boolean) {
+        if (closed.get()) {
+            return
+        }
+        val changed: Boolean
+        synchronized(pauseLock) {
+            changed = (this.paused != paused)
+            this.paused = paused
+            if (!paused) {
+                pauseLock.notifyAll()
+            }
+        }
+        if (!changed) {
+            return
+        }
+        ipcExecutor.execute {
+            if (closed.get() || activeSession !== this) return@execute
+            val svc = sharedService ?: return@execute
+            runCatching { svc.setPaused(paused) }
+        }
+    }
+
     override fun isRunning(): Boolean = !closed.get() && !exitReported.get()
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) {
             return
         }
+        closeLocalFds()
         ipcExecutor.execute {
             if (activeSession === this) {
                 activeSession = null
                 runCatching { sharedService?.stopSession() }
             }
+        }
+    }
+
+    private fun closeLocalFds() {
+        synchronized(pauseLock) {
+            paused = false
+            pauseLock.notifyAll()
+        }
+        closeAtomicFd(stdinWriteFd)
+        closeAtomicFd(stdoutReadFd)
+        localWriter?.shutdownNow()
+    }
+
+    private fun closeAtomicFd(slot: AtomicInteger) {
+        val fd = slot.getAndSet(-1)
+        if (fd >= 0) {
+            PtyNative.closeFd(fd)
         }
     }
 
@@ -163,7 +301,10 @@ class ShizukuPtySession(
                 bindingInProgress = false
                 sharedService = null
                 ipcExecutor.execute {
-                    activeSession?.reportExitOnce(-1)
+                    activeSession?.let { s ->
+                        s.closeLocalFds()
+                        s.reportExitOnce(-1)
+                    }
                 }
             }
         }
@@ -176,7 +317,7 @@ class ShizukuPtySession(
                 .daemon(false)
                 .processNameSuffix("htoppty")
                 .debuggable(false)
-                .version(5)
+                .version(6)
                 .also { cachedArgs = it }
         }
 

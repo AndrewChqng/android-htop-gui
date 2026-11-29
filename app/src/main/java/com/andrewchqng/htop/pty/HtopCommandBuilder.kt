@@ -1,5 +1,7 @@
 package com.andrewchqng.htop.pty
 
+import android.annotation.SuppressLint
+
 enum class MonitorMode(val label: String, val badge: String) {
     HTOP("htop", "HTOP"),
     BUNDLED_HTOP("htop (bundled)", "BND"),
@@ -43,6 +45,7 @@ object HtopCommandBuilder {
         appendQuotedArgs(args)
     }
 
+    @SuppressLint("SdCardPath")
     fun buildCommand(
         configDir: String,
         homeDir: String,

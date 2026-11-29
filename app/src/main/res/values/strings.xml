@@ -8,4 +8,6 @@
     <string name="btn_bundled_htop">Bundled htop</string>
     <string name="btn_use_top">Use top</string>
     <string name="btn_close">Close</string>
+    <string name="toast_press_back_to_exit">Sent ESC — press Back again to exit</string>
+    <string name="toast_copied_snapshot">Copied terminal snapshot to clipboard</string>
 </resources>

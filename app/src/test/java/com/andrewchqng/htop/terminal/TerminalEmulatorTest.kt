@@ -132,4 +132,39 @@ class TerminalEmulatorTest {
         assertEquals("Tasks: 599 total,   2 running, 597 sleeping", emu.buffer.rowText(0))
         assertFalse(emu.buffer.cursorVisible)
     }
+
+    @Test
+    fun testZeroAllocCsiDefaultParamsColonColorsAndProcessDirtyFlag() {
+        val emu = TerminalEmulator(initialCols = 20, initialRows = 5)
+        emu.buffer.clearDirty()
+        assertFalse(emu.buffer.hasDirtyRows())
+
+        // Pure OSC title update should not dirty any screen row or move cursor
+        val dirtyOsc = emu.process("\u001B]0;htop\u0007".toByteArray(StandardCharsets.UTF_8))
+        assertFalse(dirtyOsc)
+        assertFalse(emu.buffer.hasDirtyRows())
+
+        // Default/omitted first param (;5H -> row 1, col 5) + 256/truecolor colon subparams + trailing reset
+        val dirtyDraw = emu.process(
+            "\u001B[;5H\u001B[38:5:196;48:2:10:20:30mXY\u001B[m!".toByteArray(StandardCharsets.UTF_8),
+        )
+        assertTrue(dirtyDraw)
+        assertTrue(emu.buffer.isRowDirty(0))
+        assertFalse(emu.buffer.isRowDirty(1))
+        assertEquals("    XY!", emu.buffer.rowText(0))
+        assertEquals(TerminalColors.indexed256(196), emu.buffer.active.fg[4])
+        assertEquals(TerminalColors.rgb(10, 20, 30), emu.buffer.active.bg[4])
+        assertEquals(0, emu.buffer.active.fg[6])
+        assertEquals(0, emu.buffer.active.bg[6])
+
+        emu.buffer.clearDirty()
+        assertFalse(emu.buffer.hasDirtyRows())
+    }
+
+    @Test
+    fun testSnapshotTextTrimsTrailingBlankRows() {
+        val emu = TerminalEmulator(initialCols = 16, initialRows = 6)
+        feed(emu, "├─header\r\n\r\n1234 htop")
+        assertEquals("├─header\n\n1234 htop", emu.buffer.snapshotText())
+    }
 }

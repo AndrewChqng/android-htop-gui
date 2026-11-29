@@ -5,11 +5,13 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -74,7 +76,70 @@ static void reset_child_signals(void) {
     }
 }
 
+struct linux_dirent64_compat {
+    uint64_t d_ino;
+    int64_t d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[1];
+};
+
+static int parse_nonneg_fd(const char *s) {
+    if (!s || *s == '\0') {
+        return -1;
+    }
+    unsigned int val = 0;
+    for (const char *p = s; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return -1;
+        }
+        if (val > 214748364U) {
+            return -1;
+        }
+        val = val * 10U + (unsigned int)(*p - '0');
+    }
+    return (int)val;
+}
+
 static void close_inherited_fds(void) {
+#ifdef __NR_close_range
+    if (syscall(__NR_close_range, 3U, ~0U, 0U) == 0) {
+        return;
+    }
+#endif
+
+    int proc_fd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (proc_fd >= 0) {
+        char buf[2048];
+        for (;;) {
+            long nread = syscall(__NR_getdents64, proc_fd, buf, (size_t)sizeof(buf));
+            if (nread <= 0) {
+                break;
+            }
+            for (long bpos = 0; bpos < nread;) {
+                unsigned short d_reclen = 0;
+                const size_t reclen_off = offsetof(struct linux_dirent64_compat, d_reclen);
+                const size_t name_off = offsetof(struct linux_dirent64_compat, d_name);
+                if (bpos + (long)(reclen_off + sizeof(d_reclen)) > nread) {
+                    break;
+                }
+                memcpy(&d_reclen, buf + bpos + reclen_off, sizeof(d_reclen));
+                if (d_reclen < name_off + 1 || bpos + d_reclen > nread) {
+                    break;
+                }
+                buf[bpos + d_reclen - 1] = '\0';
+                const char *name = buf + bpos + name_off;
+                int fd = parse_nonneg_fd(name);
+                if (fd >= 3 && fd != proc_fd) {
+                    close(fd);
+                }
+                bpos += d_reclen;
+            }
+        }
+        close(proc_fd);
+        return;
+    }
+
     struct rlimit rl;
     int max_fd = 4096;
     if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
@@ -386,6 +451,44 @@ Java_com_andrewchqng_htop_pty_PtyNative_sendSignal(
         return 0;
     }
     return -(e2 != 0 ? e2 : e1);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_andrewchqng_htop_pty_PtyNative_bridgeFd(
+    JNIEnv *env,
+    jclass clazz,
+    jint src_fd,
+    jint dst_fd
+) {
+    (void)env;
+    (void)clazz;
+    if (src_fd < 0 || dst_fd < 0) {
+        return -EINVAL;
+    }
+    char buf[8192];
+    for (;;) {
+        ssize_t n;
+        do {
+            n = read(src_fd, buf, sizeof(buf));
+        } while (n < 0 && errno == EINTR);
+        if (n == 0) {
+            return 0;
+        }
+        if (n < 0) {
+            return (errno == EIO) ? 0 : -errno;
+        }
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(dst_fd, buf + off, (size_t)(n - off));
+            if (w < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                return -errno;
+            }
+            off += w;
+        }
+    }
 }
 
 JNIEXPORT void JNICALL

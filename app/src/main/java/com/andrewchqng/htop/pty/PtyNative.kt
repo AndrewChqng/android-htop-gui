@@ -1,5 +1,6 @@
 package com.andrewchqng.htop.pty
 
+import android.annotation.SuppressLint
 import java.io.File
 
 object PtyNative {
@@ -18,6 +19,7 @@ object PtyNative {
         return tryLoad(nativeLibDir)
     }
 
+    @SuppressLint("UnsafeDynamicallyLoadedCode")
     private fun tryLoad(nativeLibDir: String?): Boolean {
         try {
             System.loadLibrary("htoppty")
@@ -80,6 +82,9 @@ object PtyNative {
 
     @JvmStatic
     external fun sendSignal(pid: Int, signal: Int): Int
+
+    @JvmStatic
+    external fun bridgeFd(srcFd: Int, dstFd: Int): Int
 
     @JvmStatic
     external fun closeFd(fd: Int)

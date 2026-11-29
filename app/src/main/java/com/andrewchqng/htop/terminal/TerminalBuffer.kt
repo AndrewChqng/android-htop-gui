@@ -105,10 +105,70 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
     private val savedMainCursor = SavedCursor()
     private val savedAltCursor = SavedCursor()
 
+    var dirtyAll: Boolean = true
+        private set
+    private var dirtyRowBits = LongArray(4)
+
+    fun markRowDirty(row: Int) {
+        if (row !in 0 until rows || dirtyAll) {
+            return
+        }
+        val word = row ushr 6
+        if (word < dirtyRowBits.size) {
+            dirtyRowBits[word] = dirtyRowBits[word] or (1L shl (row and 63))
+        } else {
+            dirtyAll = true
+        }
+    }
+
+    fun markRangeRowsDirty(startRow: Int, endRowExclusive: Int) {
+        if (dirtyAll) {
+            return
+        }
+        val s = startRow.coerceAtLeast(0)
+        val e = endRowExclusive.coerceAtMost(rows)
+        for (r in s until e) {
+            markRowDirty(r)
+        }
+    }
+
+    fun markAllDirty() {
+        dirtyAll = true
+    }
+
+    fun hasDirtyRows(): Boolean {
+        if (dirtyAll) {
+            return true
+        }
+        for (word in dirtyRowBits) {
+            if (word != 0L) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun isRowDirty(row: Int): Boolean {
+        if (dirtyAll) {
+            return true
+        }
+        if (row !in 0 until rows) {
+            return false
+        }
+        val word = row ushr 6
+        return word < dirtyRowBits.size && (dirtyRowBits[word] and (1L shl (row and 63))) != 0L
+    }
+
+    fun clearDirty() {
+        dirtyAll = false
+        dirtyRowBits.fill(0L)
+    }
+
     fun useAlternateScreen(enable: Boolean, clearOnSwitch: Boolean = true, saveRestoreCursor: Boolean = true) {
         if (enable == isAltScreen) {
             if (enable && clearOnSwitch) {
                 active.clearAll(0)
+                markAllDirty()
             }
             return
         }
@@ -128,6 +188,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         cursorRow = cursorRow.coerceIn(0, rows - 1)
         cursorCol = cursorCol.coerceIn(0, cols - 1)
         pendingWrap = false
+        markAllDirty()
     }
 
     fun saveCursor() {
@@ -191,6 +252,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             row = 0; col = 0; fg = 0; bg = 0; attrs = 0; pendingWrap = false
             g0DecGraphics = false; g1DecGraphics = false; useG1 = false; originMode = false
         }
+        markAllDirty()
     }
 
     fun resize(newCols: Int, newRows: Int) {
@@ -203,11 +265,16 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         altScreen.resize(clampedCols, clampedRows)
         cols = clampedCols
         rows = clampedRows
+        val neededWords = (clampedRows + 63) ushr 6
+        if (dirtyRowBits.size < neededWords) {
+            dirtyRowBits = LongArray(neededWords)
+        }
         scrollTop = 0
         scrollBottom = rows - 1
         cursorRow = cursorRow.coerceIn(0, rows - 1)
         cursorCol = cursorCol.coerceIn(0, cols - 1)
         pendingWrap = false
+        markAllDirty()
     }
 
     fun setCell(row: Int, col: Int, codePoint: Int, fg: Int, bg: Int, attrs: Int) {
@@ -225,6 +292,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.fg[idx] = fg
         active.bg[idx] = bg
         active.attrs[idx] = attrs
+        markRowDirty(row)
     }
 
     fun setWideCell(row: Int, col: Int, codePoint: Int, fg: Int, bg: Int, attrs: Int) {
@@ -262,6 +330,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.fg.fill(0, rowOff + start, rowOff + end)
         active.bg.fill(fillBg, rowOff + start, rowOff + end)
         active.attrs.fill(0, rowOff + start, rowOff + end)
+        markRowDirty(row)
     }
 
     fun clearRows(startRow: Int, endRowExclusive: Int, fillBg: Int = curBg) {
@@ -276,6 +345,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.fg.fill(0, startIdx, endIdx)
         active.bg.fill(fillBg, startIdx, endIdx)
         active.attrs.fill(0, startIdx, endIdx)
+        markRangeRowsDirty(s, e)
     }
 
     fun scrollUp(top: Int = scrollTop, bottom: Int = scrollBottom, count: Int = 1, fillBg: Int = curBg) {
@@ -295,6 +365,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.bg.copyInto(active.bg, dstStart, srcStart, srcEnd)
         active.attrs.copyInto(active.attrs, dstStart, srcStart, srcEnd)
         clearRows(b - n + 1, b + 1, fillBg)
+        markRangeRowsDirty(t, b + 1)
     }
 
     fun scrollDown(top: Int = scrollTop, bottom: Int = scrollBottom, count: Int = 1, fillBg: Int = curBg) {
@@ -314,6 +385,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.bg.copyInto(active.bg, dstStart, srcStart, srcEnd)
         active.attrs.copyInto(active.attrs, dstStart, srcStart, srcEnd)
         clearRows(t, t + n, fillBg)
+        markRangeRowsDirty(t, b + 1)
     }
 
     fun insertChars(row: Int, col: Int, count: Int, fillBg: Int = curBg) {
@@ -378,6 +450,24 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             }
         }
         return sb.toString().trimEnd()
+    }
+
+    fun snapshotText(): String {
+        var lastNonEmpty = -1
+        for (r in 0 until rows) {
+            if (rowText(r).isNotEmpty()) {
+                lastNonEmpty = r
+            }
+        }
+        if (lastNonEmpty < 0) {
+            return ""
+        }
+        val sb = StringBuilder((lastNonEmpty + 1) * 40)
+        for (r in 0..lastNonEmpty) {
+            if (r > 0) sb.append('\n')
+            sb.append(rowText(r))
+        }
+        return sb.toString()
     }
 
     companion object {

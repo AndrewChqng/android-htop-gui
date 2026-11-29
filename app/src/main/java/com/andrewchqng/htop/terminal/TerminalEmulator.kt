@@ -26,7 +26,14 @@ class TerminalEmulator(
     private var escIntermediate = 0
     private var csiPrivatePrefix = 0
     private var csiIntermediate = 0
-    private val csiRaw = StringBuilder(32)
+    private val csiParams = IntArray(MAX_CSI_PARAMS)
+    private val csiSubStart = IntArray(MAX_CSI_PARAMS)
+    private val csiSubCount = IntArray(MAX_CSI_PARAMS)
+    private val csiSubParams = IntArray(MAX_CSI_SUBPARAMS)
+    private var csiParamCount = 0
+    private var csiSubTotal = 0
+    private var csiCurValue = -1
+    private var csiInSubparam = false
     private var lastPrintedCodePoint = ' '.code
 
     // Incremental UTF-8 decoder state
@@ -47,18 +54,28 @@ class TerminalEmulator(
             escIntermediate = 0
             csiPrivatePrefix = 0
             csiIntermediate = 0
-            csiRaw.setLength(0)
+            csiParamCount = 0
+            csiSubTotal = 0
+            csiCurValue = -1
+            csiInSubparam = false
             utf8Remaining = 0
         }
     }
 
-    fun process(data: ByteArray, length: Int = data.size) {
+    fun process(data: ByteArray, length: Int = data.size): Boolean {
         synchronized(lock) {
+            val prevRow = buffer.cursorRow
+            val prevCol = buffer.cursorCol
+            val prevVis = buffer.cursorVisible
             val len = length.coerceIn(0, data.size)
             for (i in 0 until len) {
                 val b = data[i].toInt() and 0xFF
                 processByte(b)
             }
+            return buffer.hasDirtyRows() ||
+                buffer.cursorRow != prevRow ||
+                buffer.cursorCol != prevCol ||
+                buffer.cursorVisible != prevVis
         }
     }
 
@@ -183,7 +200,10 @@ class TerminalEmulator(
                 state = State.CSI_ENTRY
                 csiPrivatePrefix = 0
                 csiIntermediate = 0
-                csiRaw.setLength(0)
+                csiParamCount = 0
+                csiSubTotal = 0
+                csiCurValue = -1
+                csiInSubparam = false
             }
             ']'.code -> state = State.OSC_STRING
             'P'.code, '^'.code, '_'.code, 'X'.code -> state = State.STRING_IGNORE // DCS/PM/APC/SOS
@@ -265,8 +285,28 @@ class TerminalEmulator(
                 csiPrivatePrefix = b
                 state = State.CSI_PARAM
             }
-            b in '0'.code..'9'.code || b == ';'.code || b == ':'.code -> {
-                csiRaw.append(b.toChar())
+            b in '0'.code..'9'.code -> {
+                val digit = b - '0'.code
+                csiCurValue = if (csiCurValue < 0) digit else (csiCurValue * 10 + digit).coerceAtMost(999_999)
+                state = State.CSI_PARAM
+            }
+            b == ':'.code -> {
+                if (!csiInSubparam) {
+                    if (csiParamCount < MAX_CSI_PARAMS) {
+                        csiParams[csiParamCount] = csiCurValue
+                        csiSubStart[csiParamCount] = csiSubTotal
+                        csiSubCount[csiParamCount] = 0
+                    }
+                    pushCsiSubparam(csiCurValue)
+                    csiInSubparam = true
+                } else {
+                    pushCsiSubparam(csiCurValue)
+                }
+                csiCurValue = -1
+                state = State.CSI_PARAM
+            }
+            b == ';'.code -> {
+                commitCurrentCsiParam()
                 state = State.CSI_PARAM
             }
             b in 0x20..0x2F -> {
@@ -274,6 +314,9 @@ class TerminalEmulator(
                 state = State.CSI_PARAM
             }
             b in 0x40..0x7E -> {
+                if (csiParamCount > 0 || csiCurValue >= 0 || csiInSubparam) {
+                    commitCurrentCsiParam()
+                }
                 dispatchCsi(b)
                 state = State.GROUND
             }
@@ -281,36 +324,46 @@ class TerminalEmulator(
         }
     }
 
-    private fun parseParams(): IntArray {
-        if (csiRaw.isEmpty()) {
-            return IntArray(0)
+    private fun pushCsiSubparam(value: Int) {
+        if (csiParamCount < MAX_CSI_PARAMS && csiSubTotal < MAX_CSI_SUBPARAMS) {
+            csiSubParams[csiSubTotal++] = value
+            csiSubCount[csiParamCount]++
         }
-        val raw = csiRaw.toString()
-        val parts = raw.split(';')
-        val out = IntArray(parts.size)
-        for (i in parts.indices) {
-            val p = parts[i]
-            out[i] = if (p.isEmpty()) -1 else p.substringBefore(':').toIntOrNull() ?: -1
-        }
-        return out
     }
 
-    private fun paramAt(params: IntArray, idx: Int, defaultVal: Int): Int {
-        if (idx >= params.size) return defaultVal
-        val v = params[idx]
+    private fun commitCurrentCsiParam() {
+        if (csiParamCount >= MAX_CSI_PARAMS) {
+            csiInSubparam = false
+            csiCurValue = -1
+            return
+        }
+        if (csiInSubparam) {
+            pushCsiSubparam(csiCurValue)
+            csiInSubparam = false
+        } else {
+            csiParams[csiParamCount] = csiCurValue
+            csiSubStart[csiParamCount] = 0
+            csiSubCount[csiParamCount] = 0
+        }
+        csiParamCount++
+        csiCurValue = -1
+    }
+
+    private fun paramAt(idx: Int, defaultVal: Int): Int {
+        if (idx >= csiParamCount) return defaultVal
+        val v = csiParams[idx]
         return if (v <= 0) defaultVal else v
     }
 
-    private fun paramRawAt(params: IntArray, idx: Int, defaultVal: Int): Int {
-        if (idx >= params.size) return defaultVal
-        val v = params[idx]
+    private fun paramRawAt(idx: Int, defaultVal: Int): Int {
+        if (idx >= csiParamCount) return defaultVal
+        val v = csiParams[idx]
         return if (v < 0) defaultVal else v
     }
 
     private fun dispatchCsi(finalByte: Int) {
-        val params = parseParams()
         if (csiPrivatePrefix == '?'.code) {
-            dispatchPrivateCsi(finalByte, params)
+            dispatchPrivateCsi(finalByte)
             return
         }
         if (csiPrivatePrefix == '>'.code) {
@@ -325,49 +378,49 @@ class TerminalEmulator(
 
         when (finalByte) {
             'A'.code -> { // CUU
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 val minRow = if (buffer.originMode) buffer.scrollTop else 0
                 buffer.cursorRow = (buffer.cursorRow - n).coerceAtLeast(minRow)
                 buffer.pendingWrap = false
             }
             'B'.code, 'e'.code -> { // CUD / VPR
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 val maxRow = if (buffer.originMode) buffer.scrollBottom else buffer.rows - 1
                 buffer.cursorRow = (buffer.cursorRow + n).coerceAtMost(maxRow)
                 buffer.pendingWrap = false
             }
             'C'.code, 'a'.code -> { // CUF / HPR
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 buffer.cursorCol = (buffer.cursorCol + n).coerceAtMost(buffer.cols - 1)
                 buffer.pendingWrap = false
             }
             'D'.code -> { // CUB
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 buffer.cursorCol = (buffer.cursorCol - n).coerceAtLeast(0)
                 buffer.pendingWrap = false
             }
             'E'.code -> { // CNL
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 val maxRow = if (buffer.originMode) buffer.scrollBottom else buffer.rows - 1
                 buffer.cursorRow = (buffer.cursorRow + n).coerceAtMost(maxRow)
                 buffer.cursorCol = 0
                 buffer.pendingWrap = false
             }
             'F'.code -> { // CPL
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 val minRow = if (buffer.originMode) buffer.scrollTop else 0
                 buffer.cursorRow = (buffer.cursorRow - n).coerceAtLeast(minRow)
                 buffer.cursorCol = 0
                 buffer.pendingWrap = false
             }
             'G'.code, '`'.code -> { // CHA / HPA
-                val col = paramAt(params, 0, 1) - 1
+                val col = paramAt(0, 1) - 1
                 buffer.cursorCol = col.coerceIn(0, buffer.cols - 1)
                 buffer.pendingWrap = false
             }
             'H'.code, 'f'.code -> { // CUP / HVP
-                val reqRow = paramAt(params, 0, 1) - 1
-                val reqCol = paramAt(params, 1, 1) - 1
+                val reqRow = paramAt(0, 1) - 1
+                val reqCol = paramAt(1, 1) - 1
                 val targetRow = if (buffer.originMode) {
                     (buffer.scrollTop + reqRow).coerceIn(buffer.scrollTop, buffer.scrollBottom)
                 } else {
@@ -378,7 +431,7 @@ class TerminalEmulator(
                 buffer.pendingWrap = false
             }
             'd'.code -> { // VPA
-                val reqRow = paramAt(params, 0, 1) - 1
+                val reqRow = paramAt(0, 1) - 1
                 buffer.cursorRow = if (buffer.originMode) {
                     (buffer.scrollTop + reqRow).coerceIn(buffer.scrollTop, buffer.scrollBottom)
                 } else {
@@ -387,7 +440,7 @@ class TerminalEmulator(
                 buffer.pendingWrap = false
             }
             'J'.code -> { // ED
-                when (paramRawAt(params, 0, 0)) {
+                when (paramRawAt(0, 0)) {
                     0 -> {
                         buffer.clearRange(buffer.cursorRow, buffer.cursorCol, buffer.cols)
                         buffer.clearRows(buffer.cursorRow + 1, buffer.rows)
@@ -400,28 +453,28 @@ class TerminalEmulator(
                 }
             }
             'K'.code -> { // EL
-                when (paramRawAt(params, 0, 0)) {
+                when (paramRawAt(0, 0)) {
                     0 -> buffer.clearRange(buffer.cursorRow, buffer.cursorCol, buffer.cols)
                     1 -> buffer.clearRange(buffer.cursorRow, 0, buffer.cursorCol + 1)
                     2 -> buffer.clearRange(buffer.cursorRow, 0, buffer.cols)
                 }
             }
             'X'.code -> { // ECH
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 val endCol = (buffer.cursorCol + n).coerceAtMost(buffer.cols)
                 buffer.clearRange(buffer.cursorRow, buffer.cursorCol, endCol)
             }
             '@'.code -> { // ICH
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 buffer.insertChars(buffer.cursorRow, buffer.cursorCol, n)
             }
             'P'.code -> { // DCH
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 buffer.deleteChars(buffer.cursorRow, buffer.cursorCol, n)
             }
             'L'.code -> { // IL
                 if (buffer.cursorRow in buffer.scrollTop..buffer.scrollBottom) {
-                    val n = paramAt(params, 0, 1)
+                    val n = paramAt(0, 1)
                     buffer.scrollDown(buffer.cursorRow, buffer.scrollBottom, n)
                     buffer.cursorCol = 0
                     buffer.pendingWrap = false
@@ -429,29 +482,29 @@ class TerminalEmulator(
             }
             'M'.code -> { // DL
                 if (buffer.cursorRow in buffer.scrollTop..buffer.scrollBottom) {
-                    val n = paramAt(params, 0, 1)
+                    val n = paramAt(0, 1)
                     buffer.scrollUp(buffer.cursorRow, buffer.scrollBottom, n)
                     buffer.cursorCol = 0
                     buffer.pendingWrap = false
                 }
             }
             'S'.code -> { // SU
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 buffer.scrollUp(buffer.scrollTop, buffer.scrollBottom, n)
             }
             'T'.code -> { // SD
-                val n = paramAt(params, 0, 1)
+                val n = paramAt(0, 1)
                 buffer.scrollDown(buffer.scrollTop, buffer.scrollBottom, n)
             }
             'b'.code -> { // REP
-                val n = paramAt(params, 0, 1).coerceAtMost(buffer.cols * 2)
+                val n = paramAt(0, 1).coerceAtMost(buffer.cols * 2)
                 for (i in 0 until n) {
                     printCodePoint(lastPrintedCodePoint)
                 }
             }
             'r'.code -> { // DECSTBM
-                val top = (paramAt(params, 0, 1) - 1).coerceIn(0, buffer.rows - 1)
-                val bottom = (paramAt(params, 1, buffer.rows) - 1).coerceIn(0, buffer.rows - 1)
+                val top = (paramAt(0, 1) - 1).coerceIn(0, buffer.rows - 1)
+                val bottom = (paramAt(1, buffer.rows) - 1).coerceIn(0, buffer.rows - 1)
                 if (top < bottom) {
                     buffer.scrollTop = top
                     buffer.scrollBottom = bottom
@@ -464,7 +517,7 @@ class TerminalEmulator(
                 buffer.pendingWrap = false
             }
             's'.code -> {
-                if (params.isEmpty()) {
+                if (csiParamCount == 0) {
                     buffer.saveCursor()
                 }
             }
@@ -475,29 +528,29 @@ class TerminalEmulator(
             }
             'm'.code -> applySgr()
             'h'.code -> {
-                for (p in params) {
-                    when (p) {
+                for (i in 0 until csiParamCount) {
+                    when (csiParams[i]) {
                         4 -> buffer.insertMode = true
                         20 -> buffer.newLineMode = true
                     }
                 }
             }
             'l'.code -> {
-                for (p in params) {
-                    when (p) {
+                for (i in 0 until csiParamCount) {
+                    when (csiParams[i]) {
                         4 -> buffer.insertMode = false
                         20 -> buffer.newLineMode = false
                     }
                 }
             }
             'n'.code -> { // DSR
-                when (paramRawAt(params, 0, 0)) {
+                when (paramRawAt(0, 0)) {
                     5 -> sendResponse("\u001B[0n")
                     6 -> sendResponse("\u001B[${buffer.cursorRow + 1};${buffer.cursorCol + 1}R")
                 }
             }
             'c'.code -> { // DA1
-                if (paramRawAt(params, 0, 0) == 0) {
+                if (paramRawAt(0, 0) == 0) {
                     sendResponse("\u001B[?1;2c")
                 }
             }
@@ -505,13 +558,13 @@ class TerminalEmulator(
         }
     }
 
-    private fun dispatchPrivateCsi(finalByte: Int, params: IntArray) {
+    private fun dispatchPrivateCsi(finalByte: Int) {
         if (finalByte != 'h'.code && finalByte != 'l'.code) {
             return
         }
         val enable = (finalByte == 'h'.code)
-        for (p in params) {
-            when (p) {
+        for (i in 0 until csiParamCount) {
+            when (csiParams[i]) {
                 1 -> buffer.applicationCursorKeys = enable
                 6 -> {
                     buffer.originMode = enable
@@ -535,22 +588,19 @@ class TerminalEmulator(
     }
 
     private fun applySgr() {
-        val raw = csiRaw.toString()
-        if (raw.isEmpty()) {
+        if (csiParamCount == 0) {
             resetSgr()
             return
         }
-        val tokens = raw.split(';')
         var i = 0
-        while (i < tokens.size) {
-            val tok = tokens[i]
-            if (tok.contains(':')) {
-                val sub = tok.split(':').map { it.toIntOrNull() ?: -1 }
-                applyExtendedColorSubparams(sub)
+        while (i < csiParamCount) {
+            if (csiSubCount[i] > 0) {
+                applyExtendedColorSubparams(csiSubStart[i], csiSubCount[i])
                 i++
                 continue
             }
-            val code = if (tok.isEmpty()) 0 else (tok.toIntOrNull() ?: -1)
+            val rawCode = csiParams[i]
+            val code = if (rawCode < 0) 0 else rawCode
             when (code) {
                 0 -> resetSgr()
                 1 -> buffer.curAttrs = buffer.curAttrs or TerminalBuffer.ATTR_BOLD
@@ -567,16 +617,10 @@ class TerminalEmulator(
                 28 -> buffer.curAttrs = buffer.curAttrs and TerminalBuffer.ATTR_INVISIBLE.inv()
                 29 -> buffer.curAttrs = buffer.curAttrs and TerminalBuffer.ATTR_STRIKETHROUGH.inv()
                 in 30..37 -> buffer.curFg = TerminalColors.ansi16(code - 30)
-                38 -> {
-                    val consumed = parseExtendedColorSemicolon(tokens, i, isFg = true)
-                    i += consumed
-                }
+                38 -> i += parseExtendedColorSemicolon(i, isFg = true)
                 39 -> buffer.curFg = 0
                 in 40..47 -> buffer.curBg = TerminalColors.ansi16(code - 40)
-                48 -> {
-                    val consumed = parseExtendedColorSemicolon(tokens, i, isFg = false)
-                    i += consumed
-                }
+                48 -> i += parseExtendedColorSemicolon(i, isFg = false)
                 49 -> buffer.curBg = 0
                 in 90..97 -> buffer.curFg = TerminalColors.ansi16(8 + (code - 90))
                 in 100..107 -> buffer.curBg = TerminalColors.ansi16(8 + (code - 100))
@@ -585,19 +629,19 @@ class TerminalEmulator(
         }
     }
 
-    private fun parseExtendedColorSemicolon(tokens: List<String>, idx: Int, isFg: Boolean): Int {
-        if (idx + 1 >= tokens.size) return 0
-        val mode = tokens[idx + 1].toIntOrNull() ?: return 0
-        if (mode == 5 && idx + 2 < tokens.size) {
-            val cIdx = tokens[idx + 2].toIntOrNull() ?: 0
+    private fun parseExtendedColorSemicolon(idx: Int, isFg: Boolean): Int {
+        if (idx + 1 >= csiParamCount || csiSubCount[idx + 1] > 0) return 0
+        val mode = csiParams[idx + 1]
+        if (mode == 5 && idx + 2 < csiParamCount) {
+            val cIdx = csiParams[idx + 2].coerceAtLeast(0)
             val color = TerminalColors.indexed256(cIdx)
             if (isFg) buffer.curFg = color else buffer.curBg = color
             return 2
         }
-        if (mode == 2 && idx + 4 < tokens.size) {
-            val r = tokens[idx + 2].toIntOrNull() ?: 0
-            val g = tokens[idx + 3].toIntOrNull() ?: 0
-            val b = tokens[idx + 4].toIntOrNull() ?: 0
+        if (mode == 2 && idx + 4 < csiParamCount) {
+            val r = csiParams[idx + 2].coerceAtLeast(0)
+            val g = csiParams[idx + 3].coerceAtLeast(0)
+            val b = csiParams[idx + 4].coerceAtLeast(0)
             val color = TerminalColors.rgb(r, g, b)
             if (isFg) buffer.curFg = color else buffer.curBg = color
             return 4
@@ -605,22 +649,22 @@ class TerminalEmulator(
         return 0
     }
 
-    private fun applyExtendedColorSubparams(sub: List<Int>) {
-        if (sub.size < 2) return
-        val attr = sub[0]
+    private fun applyExtendedColorSubparams(start: Int, count: Int) {
+        if (count < 2) return
+        val attr = csiSubParams[start]
         if (attr != 38 && attr != 48) return
         val isFg = (attr == 38)
-        val mode = sub[1]
-        if (mode == 5 && sub.size >= 3) {
-            val color = TerminalColors.indexed256(sub[2].coerceAtLeast(0))
+        val mode = csiSubParams[start + 1]
+        if (mode == 5 && count >= 3) {
+            val color = TerminalColors.indexed256(csiSubParams[start + 2].coerceAtLeast(0))
             if (isFg) buffer.curFg = color else buffer.curBg = color
         } else if (mode == 2) {
-            val offset = if (sub.size >= 6) 3 else 2
-            if (sub.size >= offset + 3) {
+            val offset = if (count >= 6) 3 else 2
+            if (count >= offset + 3) {
                 val color = TerminalColors.rgb(
-                    sub[offset].coerceAtLeast(0),
-                    sub[offset + 1].coerceAtLeast(0),
-                    sub[offset + 2].coerceAtLeast(0),
+                    csiSubParams[start + offset].coerceAtLeast(0),
+                    csiSubParams[start + offset + 1].coerceAtLeast(0),
+                    csiSubParams[start + offset + 2].coerceAtLeast(0),
                 )
                 if (isFg) buffer.curFg = color else buffer.curBg = color
             }
@@ -806,5 +850,10 @@ class TerminalEmulator(
                 cp in 0x20000..0x2FFFD ||
                 cp in 0x30000..0x3FFFD
             )
+    }
+
+    companion object {
+        private const val MAX_CSI_PARAMS = 32
+        private const val MAX_CSI_SUBPARAMS = 64
     }
 }
