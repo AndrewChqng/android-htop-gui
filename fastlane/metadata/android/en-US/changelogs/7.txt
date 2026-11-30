@@ -1,0 +1,1 @@
+Replaced the flat vector launcher icon with an Android Adaptive Icon supporting Material You monochrome themed icons (Android 13+) and legacy rounded/circular vector fallbacks (Android 7.0–7.1).
