@@ -2,7 +2,7 @@
 
 **`android-htop-gui`** is a lightweight, zero-permission native **Android `htop` GUI, process viewer, and system task manager**. It runs `htop` or `top` inside a C JNI pseudo-terminal (`/dev/ptmx` PTY) — supporting **Root (`su` / Magisk / KernelSU / APatch)**, **[Shizuku](https://shizuku.rikka.app/) (no root required, ADB / wireless debugging)**, and **Non-Root (`USER`)** modes — with full **touchscreen**, **hardware mouse/scroll wheel**, **hardware keyboard**, **virtual keyboard (IME)**, and **extra-keys toolbar** passthrough.
 
-Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop` preinstalled, and also ships an internal **bundled `htop:`** binary ([`arter97/android-htop`](https://github.com/arter97/android-htop) with statically linked `ncurses` and compiled-in `xterm-256color` terminfo) for devices without `htop`.
+Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop` preinstalled, and also ships an internal **bundled `htop`** binary ([`arter97/android-htop`](https://github.com/arter97/android-htop) with statically linked `ncurses` and compiled-in `xterm-256color` terminfo) for devices without `htop`.
 
 <p>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.andrewchqng.htop%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAndrewChqng%2Fandroid-htop-gui%22%2C%22author%22%3A%22AndrewChqng%22%2C%22name%22%3A%22Android%20htop%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%7D%22%7D"><img src="docs/badge_obtainium.png" alt="Get Android htop GUI on Obtainium" height="56"></a>
