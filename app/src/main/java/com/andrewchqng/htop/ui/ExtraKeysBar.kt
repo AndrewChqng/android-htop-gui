@@ -11,8 +11,11 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -25,10 +28,19 @@ import com.andrewchqng.htop.pty.MonitorMode
 class ExtraKeysBar @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-    private val verticalSidebar: Boolean = false,
+    verticalSidebar: Boolean = false,
+    private val showOverscan: Boolean = verticalSidebar,
+    private val showTvMenuHint: Boolean = verticalSidebar,
 ) : LinearLayout(context, attrs), TerminalView.ModifierDelegate {
 
-    constructor(context: Context, verticalSidebar: Boolean) : this(context, null, verticalSidebar)
+    constructor(
+        context: Context,
+        verticalSidebar: Boolean,
+        showOverscan: Boolean = verticalSidebar,
+        showTvMenuHint: Boolean = verticalSidebar,
+    ) : this(context, null, verticalSidebar, showOverscan, showTvMenuHint)
+
+    private var verticalSidebar: Boolean = verticalSidebar
 
     var onKeyBytes: ((ByteArray) -> Unit)? = null
     var onSpecialKeyCode: ((Int) -> Unit)? = null
@@ -39,6 +51,7 @@ class ExtraKeysBar @JvmOverloads constructor(
     var onSelectMonitorMode: ((MonitorMode) -> Unit)? = null
     var onSelectBackend: ((ExecutionBackend) -> Unit)? = null
     var onSelectOverscan: ((TvOverscanPreset) -> Unit)? = null
+    var onToggleBarOrientation: (() -> Unit)? = null
     var onMoveFocusUp: (() -> Unit)? = null
     var onBarFocusChanged: ((Boolean) -> Unit)? = null
 
@@ -51,45 +64,90 @@ class ExtraKeysBar @JvmOverloads constructor(
     private lateinit var modeButton: TextView
     private lateinit var backendButton: TextView
     private var overscanButton: TextView? = null
+    private var orientationButton: ImageButton? = null
     private var focusHintView: TextView? = null
     private var pendingRow: LinearLayout? = null
     private var verticalScrollView: ScrollView? = null
     private var horizontalScrollView: HorizontalScrollView? = null
 
-    private val container: LinearLayout = LinearLayout(context).apply {
-        orientation = if (verticalSidebar) VERTICAL else HORIZONTAL
-        if (verticalSidebar) {
-            setPadding(dp(4), dp(2), dp(4), dp(4))
-        } else {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(3), dp(4), dp(3))
-        }
-    }
+    private val container: LinearLayout = LinearLayout(context)
 
     init {
-        orientation = VERTICAL
         setBackgroundColor(0xFF161B22.toInt())
+        rebuildLayout()
+    }
+
+    fun setVerticalSidebar(vertical: Boolean) {
+        if (verticalSidebar == vertical) {
+            return
+        }
+        verticalSidebar = vertical
+        rebuildLayout()
+        setBackend(currentBackend)
+        setMonitorMode(currentMode, bundledAvailable)
+        setOverscanPreset(currentOverscan)
+        updateCtrlStyle()
+        updateBarFocusState()
+    }
+
+    private fun rebuildLayout() {
+        pendingRow = null
+        overscanButton = null
+        orientationButton = null
+        focusHintView = null
+        verticalScrollView = null
+        horizontalScrollView = null
+        (container.parent as? ViewGroup)?.removeView(container)
+        removeAllViews()
+        container.removeAllViews()
+
+        orientation = if (verticalSidebar) VERTICAL else HORIZONTAL
+        gravity = if (verticalSidebar) Gravity.NO_GRAVITY else Gravity.CENTER_VERTICAL
+        container.orientation = if (verticalSidebar) VERTICAL else HORIZONTAL
         if (verticalSidebar) {
+            container.gravity = Gravity.NO_GRAVITY
+            container.setPadding(dp(4), dp(2), dp(4), dp(4))
+        } else {
+            container.gravity = Gravity.CENTER_VERTICAL
+            container.setPadding(dp(4), dp(3), dp(4), dp(3))
+        }
+
+        if (showTvMenuHint) {
             val hint = TextView(context).apply {
                 setText(R.string.tv_hint_menu_to_bar)
                 setTextColor(0xFF8B949E.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(4), dp(4), dp(4))
+                if (verticalSidebar) {
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                } else {
+                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                }
                 isFocusable = false
                 isFocusableInTouchMode = false
                 background = createStaticPillDrawable(0xFF0D0F12.toInt(), 0xFF30363D.toInt())
             }
-            val hintLp = LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                setMargins(dp(4), dp(4), dp(4), dp(2))
+            val hintLp = if (verticalSidebar) {
+                LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(2))
+                }
+            } else {
+                LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(32),
+                ).apply {
+                    setMargins(dp(4), dp(3), dp(2), dp(3))
+                }
             }
             focusHintView = hint
             addView(hint, hintLp)
+        }
 
+        if (verticalSidebar) {
             val scroll = ScrollView(context).apply {
                 isVerticalScrollBarEnabled = false
                 overScrollMode = OVER_SCROLL_NEVER
@@ -115,7 +173,7 @@ class ExtraKeysBar @JvmOverloads constructor(
             horizontalScrollView = scroll
             addView(
                 scroll,
-                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
         }
         buildButtons()
@@ -127,6 +185,17 @@ class ExtraKeysBar @JvmOverloads constructor(
         backendButton.requestFocus()
     }
 
+    fun focusOrientationButton() {
+        verticalScrollView?.post {
+            verticalScrollView?.fullScroll(View.FOCUS_DOWN)
+            orientationButton?.requestFocus()
+        }
+        horizontalScrollView?.post {
+            horizontalScrollView?.fullScroll(View.FOCUS_RIGHT)
+            orientationButton?.requestFocus()
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (verticalSidebar) {
@@ -135,7 +204,7 @@ class ExtraKeysBar @JvmOverloads constructor(
                     return true
                 }
             } else if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-                event.keyCode == KeyEvent.KEYCODE_MENU
+                (!showTvMenuHint && event.keyCode == KeyEvent.KEYCODE_MENU)
             ) {
                 onMoveFocusUp?.invoke()
                 return true
@@ -160,8 +229,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         modeButton = addActionButton(MonitorMode.HTOP.badge) { showMonitorModeMenu() }
 
         if (verticalSidebar) {
-            overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }
-            addActionButton("KB") { onToggleKeyboard?.invoke() }
+            addActionButton("KB", fullWidth = true) { onToggleKeyboard?.invoke() }
             addBytesButton("ESC", byteArrayOf(0x1B))
             addBytesButton("TAB", byteArrayOf('\t'.code.toByte()))
             ctrlButton = addActionButton("CTRL") {
@@ -198,6 +266,12 @@ class ExtraKeysBar @JvmOverloads constructor(
             addActionButton("A+") { onZoomDelta?.invoke(+1f) }
             addActionButton("CPY") { onCopyRequested?.invoke() }
             addActionButton("↻") { onRestartRequested?.invoke() }
+            if (showOverscan) {
+                overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }
+                orientationButton = addOrientationButton()
+            } else {
+                orientationButton = addOrientationButton(fullWidth = true)
+            }
             return
         }
 
@@ -239,6 +313,10 @@ class ExtraKeysBar @JvmOverloads constructor(
         addActionButton("A-") { onZoomDelta?.invoke(-1f) }
         addActionButton("A+") { onZoomDelta?.invoke(+1f) }
         addActionButton("↻") { onRestartRequested?.invoke() }
+        if (showOverscan) {
+            overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }
+        }
+        orientationButton = addOrientationButton()
     }
 
     fun setMonitorMode(mode: MonitorMode, bundledHtopAvailable: Boolean = true) {
@@ -355,7 +433,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         }
     }
 
-    private fun <T : TextView> makeButton(label: String, btn: T): T {
+    private fun <T : TextView> makeButton(label: String, btn: T, fullWidth: Boolean = false): T {
         btn.apply {
             text = label
             setTextColor(0xFFE6EDF3.toInt())
@@ -371,11 +449,28 @@ class ExtraKeysBar @JvmOverloads constructor(
             isFocusable = true
             isFocusableInTouchMode = false
             background = createPillDrawable(0xFF21262D.toInt(), 0xFF30363D.toInt())
-            if (verticalSidebar) {
+            if (showTvMenuHint) {
                 setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
             }
         }
+        attachViewToLayout(btn, fullWidth)
+        return btn
+    }
+
+    private fun attachViewToLayout(view: View, fullWidth: Boolean = false) {
         if (verticalSidebar) {
+            if (fullWidth) {
+                pendingRow = null
+                view.tag = COL_RIGHT
+                val lp = LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(28),
+                ).apply {
+                    bottomMargin = dp(3)
+                }
+                container.addView(view, lp)
+                return
+            }
             val rowLayout = pendingRow ?: LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -390,11 +485,11 @@ class ExtraKeysBar @JvmOverloads constructor(
                 container.addView(newRow, rowLp)
             }
             val isFirstCol = rowLayout.isEmpty()
-            btn.tag = if (isFirstCol) COL_LEFT else COL_RIGHT
+            view.tag = if (isFirstCol) COL_LEFT else COL_RIGHT
             val cellLp = LayoutParams(0, dp(28), 1f).apply {
                 marginEnd = if (isFirstCol) dp(3) else 0
             }
-            rowLayout.addView(btn, cellLp)
+            rowLayout.addView(view, cellLp)
             if (!isFirstCol) {
                 pendingRow = null
             }
@@ -405,15 +500,42 @@ class ExtraKeysBar @JvmOverloads constructor(
             ).apply {
                 marginEnd = dp(4)
             }
-            container.addView(btn, lp)
+            container.addView(view, lp)
         }
+    }
+
+    private fun addOrientationButton(fullWidth: Boolean = false): ImageButton {
+        val btn = ImageButton(context).apply {
+            setImageResource(
+                if (verticalSidebar) R.drawable.ic_bar_to_horizontal else R.drawable.ic_bar_to_vertical,
+            )
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = context.getString(
+                if (verticalSidebar) R.string.cd_switch_bar_horizontal else R.string.cd_switch_bar_vertical,
+            )
+            minimumWidth = if (verticalSidebar) 0 else dp(40)
+            if (verticalSidebar) {
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+            } else {
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+            }
+            isFocusable = true
+            isFocusableInTouchMode = false
+            background = createPillDrawable(0xFF21262D.toInt(), 0xFF30363D.toInt())
+            if (showTvMenuHint) {
+                setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
+            }
+            setOnClickListener { onToggleBarOrientation?.invoke() }
+        }
+        attachViewToLayout(btn, fullWidth)
         return btn
     }
 
-    private fun makeButton(label: String): TextView = makeButton(label, TextView(context))
+    private fun makeButton(label: String, fullWidth: Boolean = false): TextView =
+        makeButton(label, TextView(context), fullWidth)
 
-    private fun addActionButton(label: String, onClick: () -> Unit): TextView {
-        val btn = makeButton(label)
+    private fun addActionButton(label: String, fullWidth: Boolean = false, onClick: () -> Unit): TextView {
+        val btn = makeButton(label, fullWidth)
         btn.setOnClickListener { onClick() }
         return btn
     }

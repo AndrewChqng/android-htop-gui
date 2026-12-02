@@ -24,7 +24,7 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
 - **`TOP` (System `top`)**: Launches Android's built-in `/system/bin/top -d 1`.
 - **Touch, Mouse, Lifecycle & Keyboard TUI Control**:
   - **Touch**: Tap any process row, column header (to sort by `CPU%`, `MEM%`, `PID`, `TIME+`), or `F1`–`F10` footer key (`SGR 1006` mouse reporting); drag vertically to scroll; drag horizontally to pan command lines; pinch-to-zoom font size (`7sp`–`28sp`) with live `TIOCSWINSZ` / `SIGWINCH` terminal reflow.
-  - **Extra-Keys Toolbar**: Leading **`ROOT`/`SHZ`/`USER`** and **`HTOP`/`BND`/`TOP`** popup pickers, virtual keyboard toggle (`KB`), `ESC`, `TAB`, sticky `CTRL`, auto-repeating arrow keys (`←`/`↓`/`↑`/`→`), `/`, `\`, `SPC`, `PGUP`, `PGDN`, `HOME`, `END`, `F1`–`F10`, clipboard snapshot (`CPY`), font zoom (`A-`/`A+`), and session restart (`↻`).
+  - **Extra-Keys Toolbar**: Leading **`ROOT`/`SHZ`/`USER`** and **`HTOP`/`BND`/`TOP`** popup pickers, virtual keyboard toggle (`KB`), `ESC`, `TAB`, sticky `CTRL`, auto-repeating arrow keys (`←`/`↓`/`↑`/`→`), `/`, `\`, `SPC`, `PGUP`, `PGDN`, `HOME`, `END`, `F1`–`F10`, clipboard snapshot (`CPY`), font zoom (`A-`/`A+`), session restart (`↻`), and a trailing curved-arrow orientation toggle (plus trailing `OV*` overscan picker on TV) at the end of the bar to switch live between horizontal bottom bar and 2-column vertical left sidebar.
   - **Hardware Peripherals & Navigation**: Full USB/Bluetooth keyboard (`F1`–`F12`, `Ctrl`/`Alt`/`Shift` combos), mouse click + scroll wheel (`AXIS_VSCROLL`/`AXIS_HSCROLL`), Back sends `ESC` first (double-Back exits), and background pause (`SIGSTOP`/`SIGCONT`) avoids battery drain when minimized.
   - **Android TV / Fire TV (`LEANBACK_LAUNCHER`)**: 16:9 vector launcher banner, 10-foot default font sizing, 2-column vertical left sidebar with a dynamic `≡ MENU → BAR` / `≡ MENU → HIDE` focus indicator, configurable overscan presets (`OV0` 0% / `OV2` 2.5% / `OV5` 5% / `OV7` 7.5%), and full D-pad remote control (`OK`/`DPAD_CENTER` = Enter, `Channel Up/Down` & `Rewind/Fast-Forward` = `PGUP`/`PGDN`, `MENU` or long-press `OK` cycles `Terminal → Sidebar → Fullscreen (bar hidden)`, `DPAD_RIGHT` / `Back` = return to terminal / `ESC`).
 
@@ -41,6 +41,11 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
 | :---: | :---: |
 | ![Android htop interactive F3 process search](docs/screenshots/htop-search.png) | ![Android top process monitor running via Shizuku](docs/screenshots/top-shizuku.png) |
 | Live **`F3` Search** (`F4` filter, `F6` sort, pinch-zoom & touch scroll/tap) | **`SHZ` + `TOP`** — Android `/system/bin/top -d 1` selectable anytime from the toolbar picker |
+
+| Android TV 2-Column Vertical Sidebar | Android TV Horizontal Bottom Bar & Trailing Toggle |
+| :---: | :---: |
+| ![Android TV 2-column vertical left sidebar](docs/screenshots/tv-vertical-sidebar.png) | ![Android TV horizontal bottom bar with trailing OV0 and orientation toggle](docs/screenshots/tv-horizontal-bar.png) |
+| **Android TV Vertical Sidebar** — `≡ MENU → BAR` focus hint, `KB`, D-pad/function keys, and trailing `OV0` / orientation toggle | **Android TV Horizontal Bar** — live-switched via the trailing curved-arrow toggle (`≡ MENU → HIDE` pinned at left, `OV0` + toggle at right) |
 
 ---
 

@@ -75,12 +75,14 @@ class MainActivity : Activity() {
     private var lastBackPressMs = 0L
     private var backCallback: Any? = null
     private var isTvDevice = false
+    private var useVerticalBar = false
     private var tvOverscanPreset = TvOverscanPreset.COMPACT
     private var lastInsetLeft = 0
     private var lastInsetTop = 0
     private var lastInsetRight = 0
     private var lastInsetBottom = 0
-    private var tvSidebarDivider: View? = null
+    private lateinit var contentColumn: LinearLayout
+    private lateinit var barDivider: View
     private var tvBarToast: Toast? = null
     private var bannerFirstButton: Button? = null
     private var bannerBundledButton: Button? = null
@@ -148,9 +150,10 @@ class MainActivity : Activity() {
         )
         tvOverscanPreset = TvOverscanPreset.parseExtra(intent?.getStringExtra(EXTRA_OVERSCAN))
             ?: TvOverscanPreset.fromName(prefs.getString(KEY_TV_OVERSCAN, null))
+        useVerticalBar = parseRequestedBarVertical(intent)
+            ?: prefs.getBoolean(KEY_BAR_VERTICAL, isTvDevice)
 
         rootLayout = LinearLayout(this).apply {
-            orientation = if (isTvDevice) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setBackgroundColor(0xFF0D0F12.toInt())
         }
 
@@ -221,55 +224,25 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
 
-        extraKeysBar = ExtraKeysBar(this, verticalSidebar = isTvDevice).apply {
+        extraKeysBar = ExtraKeysBar(
+            context = this,
+            verticalSidebar = useVerticalBar,
+            showOverscan = isTvDevice,
+            showTvMenuHint = isTvDevice,
+        ).apply {
             setMonitorMode(monitorMode, bundledAvailable)
             setBackend(activeBackend)
             setOverscanPreset(tvOverscanPreset)
         }
         terminalView.modifierDelegate = extraKeysBar
 
-        if (isTvDevice) {
-            rootLayout.addView(
-                extraKeysBar,
-                LinearLayout.LayoutParams(dp(116), ViewGroup.LayoutParams.MATCH_PARENT),
-            )
-            val divider = View(this).apply {
-                setBackgroundColor(0xFF30363D.toInt())
-            }
-            tvSidebarDivider = divider
-            rootLayout.addView(
-                divider,
-                LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT),
-            )
-            val contentColumn = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            contentColumn.addView(
-                exitBanner,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            contentColumn.addView(
-                terminalView,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-            )
-            rootLayout.addView(
-                contentColumn,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f),
-            )
-        } else {
-            rootLayout.addView(
-                exitBanner,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            rootLayout.addView(
-                terminalView,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-            )
-            rootLayout.addView(
-                extraKeysBar,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+        barDivider = View(this).apply {
+            setBackgroundColor(0xFF30363D.toInt())
         }
+        contentColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        applyBarLayout(vertical = useVerticalBar, restoreBarFocus = false)
 
         setContentView(rootLayout)
         applyRootPadding()
@@ -385,11 +358,17 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val requestedOverscan = TvOverscanPreset.parseExtra(intent.getStringExtra(EXTRA_OVERSCAN))
+        val requestedBarVertical = parseRequestedBarVertical(intent)
         val requestedBackend = parseRequestedBackend(intent)
         val requestedMode = parseRequestedMode(intent)
         if (requestedOverscan != null) {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             selectOverscanPreset(prefs, requestedOverscan)
+        }
+        if (requestedBarVertical != null) {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            prefs.edit { putBoolean(KEY_BAR_VERTICAL, requestedBarVertical) }
+            applyBarLayout(vertical = requestedBarVertical, restoreBarFocus = extraKeysBar.hasFocus())
         }
         if ((requestedBackend != null || requestedMode != null) && hasStartedOnce) {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -494,8 +473,14 @@ class MainActivity : Activity() {
             selectOverscanPreset(prefs, selected)
         }
 
+        extraKeysBar.onToggleBarOrientation = {
+            val nextVertical = !useVerticalBar
+            prefs.edit { putBoolean(KEY_BAR_VERTICAL, nextVertical) }
+            applyBarLayout(vertical = nextVertical, restoreBarFocus = extraKeysBar.hasFocus())
+        }
+
         extraKeysBar.onBarFocusChanged = { focused ->
-            tvSidebarDivider?.setBackgroundColor(
+            barDivider.setBackgroundColor(
                 if (focused) 0xFF58A6FF.toInt() else 0xFF30363D.toInt(),
             )
         }
@@ -509,6 +494,64 @@ class MainActivity : Activity() {
         }
 
         extraKeysBar.onMoveFocusUp = {
+            focusTerminalOrBanner()
+        }
+    }
+
+    private fun applyBarLayout(vertical: Boolean, restoreBarFocus: Boolean) {
+        val barVisible = extraKeysBar.isVisible
+        useVerticalBar = vertical
+        extraKeysBar.setVerticalSidebar(vertical)
+        rootLayout.removeAllViews()
+        contentColumn.removeAllViews()
+
+        if (vertical) {
+            rootLayout.orientation = LinearLayout.HORIZONTAL
+            rootLayout.addView(
+                extraKeysBar,
+                LinearLayout.LayoutParams(dp(116), ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+            rootLayout.addView(
+                barDivider,
+                LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+            contentColumn.addView(
+                exitBanner,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            contentColumn.addView(
+                terminalView,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            )
+            rootLayout.addView(
+                contentColumn,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f),
+            )
+        } else {
+            rootLayout.orientation = LinearLayout.VERTICAL
+            rootLayout.addView(
+                exitBanner,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            rootLayout.addView(
+                terminalView,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            )
+            rootLayout.addView(
+                barDivider,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)),
+            )
+            rootLayout.addView(
+                extraKeysBar,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
+
+        extraKeysBar.isVisible = barVisible
+        barDivider.isVisible = barVisible
+        if (restoreBarFocus && barVisible && !rootLayout.isInTouchMode) {
+            extraKeysBar.focusOrientationButton()
+        } else {
             focusTerminalOrBanner()
         }
     }
@@ -530,25 +573,33 @@ class MainActivity : Activity() {
             TvMenuState.TERMINAL_WITH_BAR -> {
                 tvBarToast?.cancel()
                 extraKeysBar.isVisible = true
-                tvSidebarDivider?.isVisible = true
+                barDivider.isVisible = true
                 focusTerminalOrBanner()
             }
             TvMenuState.BAR_FOCUSED -> {
                 tvBarToast?.cancel()
                 extraKeysBar.isVisible = true
-                tvSidebarDivider?.isVisible = true
+                barDivider.isVisible = true
                 extraKeysBar.focusFirstButton()
             }
             TvMenuState.TERMINAL_BAR_HIDDEN -> {
                 extraKeysBar.isVisible = false
-                tvSidebarDivider?.isVisible = false
-                tvSidebarDivider?.setBackgroundColor(0xFF30363D.toInt())
+                barDivider.isVisible = false
+                barDivider.setBackgroundColor(0xFF30363D.toInt())
                 focusTerminalOrBanner()
                 tvBarToast?.cancel()
                 tvBarToast = Toast.makeText(this, R.string.toast_tv_bar_hidden, Toast.LENGTH_SHORT).also {
                     it.show()
                 }
             }
+        }
+    }
+
+    private fun parseRequestedBarVertical(intent: Intent?): Boolean? {
+        return when (intent?.getStringExtra(EXTRA_BAR)?.lowercase()) {
+            "vertical", "left", "sidebar" -> true
+            "horizontal", "bottom" -> false
+            else -> null
         }
     }
 
@@ -801,9 +852,11 @@ class MainActivity : Activity() {
         private const val KEY_MONITOR_MODE = "monitor_mode"
         private const val KEY_BACKEND = "execution_backend"
         private const val KEY_TV_OVERSCAN = "tv_overscan"
+        private const val KEY_BAR_VERTICAL = "bar_vertical"
         private const val EXTRA_BACKEND = "backend"
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_OVERSCAN = "overscan"
+        private const val EXTRA_BAR = "bar"
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"
         private const val SHIZUKU_REQ_CODE = 4201
         private const val BACK_EXIT_WINDOW_MS = 2000L
