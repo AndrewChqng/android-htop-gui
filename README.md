@@ -45,7 +45,7 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
 | Android TV 2-Column Vertical Sidebar | Android TV Horizontal Bottom Bar & Trailing Toggle |
 | :---: | :---: |
 | ![Android TV 2-column vertical left sidebar](docs/screenshots/tv-vertical-sidebar.png) | ![Android TV horizontal bottom bar with trailing OV0 and orientation toggle](docs/screenshots/tv-horizontal-bar.png) |
-| **Android TV Vertical Sidebar** — `≡ MENU → BAR` focus hint, `KB`, D-pad/function keys, and trailing `OV0` / orientation toggle | **Android TV Horizontal Bar** — live-switched via the trailing curved-arrow toggle (`≡ MENU → HIDE` pinned at left, `OV0` + toggle at right) |
+| **Android TV Vertical Sidebar (`ROOT` + `BND`)** — bundled `htop 3.5.3`, `≡ MENU → BAR` focus hint, `KB`, D-pad/function keys, and trailing `OV0` / orientation toggle | **Android TV Horizontal Bar (`ROOT` + `BND`)** — live-switched via the trailing curved-arrow toggle (`≡ MENU → HIDE` pinned at left, `OV0` + toggle at right) |
 
 ---
 
