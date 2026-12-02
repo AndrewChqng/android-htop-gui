@@ -118,4 +118,32 @@ class InputEncoderTest {
             InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_DEL, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false),
         )
     }
+
+    @Test
+    fun testTvRemoteAndGamepadKeys() {
+        assertEquals(
+            "\r",
+            ascii(InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false)),
+        )
+        assertEquals(
+            "\r",
+            ascii(InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_BUTTON_A, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false)),
+        )
+        assertEquals(
+            "\u001B[5~",
+            ascii(InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_CHANNEL_UP, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false)),
+        )
+        assertEquals(
+            "\u001B[5~",
+            ascii(InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_MEDIA_REWIND, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false)),
+        )
+        assertEquals(
+            "\u001B[6~",
+            ascii(InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_CHANNEL_DOWN, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false)),
+        )
+        assertEquals(
+            "\u001B[6~",
+            ascii(InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false)),
+        )
+    }
 }

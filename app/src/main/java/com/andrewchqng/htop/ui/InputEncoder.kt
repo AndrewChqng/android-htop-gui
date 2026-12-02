@@ -84,8 +84,12 @@ object InputEncoder {
 
             KeyEvent.KEYCODE_INSERT -> encodeTildeKey(2, mod)
             KeyEvent.KEYCODE_FORWARD_DEL -> encodeTildeKey(3, mod)
-            KeyEvent.KEYCODE_PAGE_UP -> encodeTildeKey(5, mod)
-            KeyEvent.KEYCODE_PAGE_DOWN -> encodeTildeKey(6, mod)
+            KeyEvent.KEYCODE_PAGE_UP,
+            KeyEvent.KEYCODE_CHANNEL_UP,
+            KeyEvent.KEYCODE_MEDIA_REWIND -> encodeTildeKey(5, mod)
+            KeyEvent.KEYCODE_PAGE_DOWN,
+            KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> encodeTildeKey(6, mod)
 
             KeyEvent.KEYCODE_F1 -> encodeSs3OrCsiKey('P', mod)
             KeyEvent.KEYCODE_F2 -> encodeSs3OrCsiKey('Q', mod)
@@ -101,7 +105,10 @@ object InputEncoder {
             KeyEvent.KEYCODE_F12 -> encodeTildeKey(24, mod)
 
             KeyEvent.KEYCODE_ESCAPE -> "\u001B"
-            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_BUTTON_A ->
                 if (alt) "\u001B\r" else "\r"
             KeyEvent.KEYCODE_TAB -> when {
                 shift -> "\u001B[Z"

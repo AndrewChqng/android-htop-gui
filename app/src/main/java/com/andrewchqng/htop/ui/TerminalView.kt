@@ -51,6 +51,7 @@ class TerminalView @JvmOverloads constructor(
     var onInputBytes: ((ByteArray) -> Unit)? = null
     var onGridSizeChanged: ((rows: Int, cols: Int, widthPx: Int, heightPx: Int) -> Unit)? = null
     var onFontSizeChanged: ((Float) -> Unit)? = null
+    var onToggleToolbarFocus: (() -> Unit)? = null
     var modifierDelegate: ModifierDelegate? = null
 
     private val normalTypeface = Typeface.MONOSPACE
@@ -688,10 +689,37 @@ class TerminalView @JvmOverloads constructor(
         ) {
             return super.onKeyDown(keyCode, event)
         }
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            onToggleToolbarFocus?.invoke()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            if (event.repeatCount == 0) {
+                event.startTracking()
+            }
+            return true
+        }
         if (handleTerminalKeyDown(keyCode, event)) {
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            onToggleToolbarFocus?.invoke()
+            return true
+        }
+        return super.onKeyLongPress(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && event.isTracking && !event.isCanceled) {
+            if (handleTerminalKeyDown(keyCode, event)) {
+                return true
+            }
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     @Suppress("DEPRECATION")

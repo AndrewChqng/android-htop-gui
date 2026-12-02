@@ -102,12 +102,6 @@ static int parse_nonneg_fd(const char *s) {
 }
 
 static void close_inherited_fds(void) {
-#ifdef __NR_close_range
-    if (syscall(__NR_close_range, 3U, ~0U, 0U) == 0) {
-        return;
-    }
-#endif
-
     int proc_fd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (proc_fd >= 0) {
         char buf[2048];

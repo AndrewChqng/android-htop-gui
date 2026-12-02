@@ -2,7 +2,11 @@ package com.andrewchqng.htop.ui
 
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.util.AttributeSet
+import android.util.StateSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -11,11 +15,20 @@ import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.isEmpty
+import com.andrewchqng.htop.R
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.MonitorMode
 
-class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalView.ModifierDelegate {
+class ExtraKeysBar @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    private val verticalSidebar: Boolean = false,
+) : LinearLayout(context, attrs), TerminalView.ModifierDelegate {
+
+    constructor(context: Context, verticalSidebar: Boolean) : this(context, null, verticalSidebar)
 
     var onKeyBytes: ((ByteArray) -> Unit)? = null
     var onSpecialKeyCode: ((Int) -> Unit)? = null
@@ -25,27 +38,110 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
     var onRestartRequested: (() -> Unit)? = null
     var onSelectMonitorMode: ((MonitorMode) -> Unit)? = null
     var onSelectBackend: ((ExecutionBackend) -> Unit)? = null
+    var onSelectOverscan: ((TvOverscanPreset) -> Unit)? = null
+    var onMoveFocusUp: (() -> Unit)? = null
+    var onBarFocusChanged: ((Boolean) -> Unit)? = null
 
     private var ctrlSticky = false
     private var currentMode = MonitorMode.HTOP
     private var currentBackend = ExecutionBackend.ROOT
+    private var currentOverscan = TvOverscanPreset.COMPACT
     private var bundledAvailable = true
     private lateinit var ctrlButton: TextView
     private lateinit var modeButton: TextView
     private lateinit var backendButton: TextView
+    private var overscanButton: TextView? = null
+    private var focusHintView: TextView? = null
+    private var pendingRow: LinearLayout? = null
+    private var verticalScrollView: ScrollView? = null
+    private var horizontalScrollView: HorizontalScrollView? = null
 
-    private val row = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(4), dp(3), dp(4), dp(3))
+    private val container: LinearLayout = LinearLayout(context).apply {
+        orientation = if (verticalSidebar) VERTICAL else HORIZONTAL
+        if (verticalSidebar) {
+            setPadding(dp(4), dp(2), dp(4), dp(4))
+        } else {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+        }
     }
 
     init {
+        orientation = VERTICAL
         setBackgroundColor(0xFF161B22.toInt())
-        isHorizontalScrollBarEnabled = false
-        overScrollMode = OVER_SCROLL_NEVER
-        addView(row, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+        if (verticalSidebar) {
+            val hint = TextView(context).apply {
+                setText(R.string.tv_hint_menu_to_bar)
+                setTextColor(0xFF8B949E.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                isFocusable = false
+                isFocusableInTouchMode = false
+                background = createStaticPillDrawable(0xFF0D0F12.toInt(), 0xFF30363D.toInt())
+            }
+            val hintLp = LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                setMargins(dp(4), dp(4), dp(4), dp(2))
+            }
+            focusHintView = hint
+            addView(hint, hintLp)
+
+            val scroll = ScrollView(context).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = OVER_SCROLL_NEVER
+                addView(
+                    container,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ),
+                )
+            }
+            verticalScrollView = scroll
+            addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        } else {
+            val scroll = HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = OVER_SCROLL_NEVER
+                addView(
+                    container,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)),
+                )
+            }
+            horizontalScrollView = scroll
+            addView(
+                scroll,
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
         buildButtons()
+    }
+
+    fun focusFirstButton() {
+        verticalScrollView?.scrollTo(0, 0)
+        horizontalScrollView?.scrollTo(0, 0)
+        backendButton.requestFocus()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (verticalSidebar) {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && findFocus()?.tag == COL_RIGHT) {
+                    onMoveFocusUp?.invoke()
+                    return true
+                }
+            } else if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                event.keyCode == KeyEvent.KEYCODE_MENU
+            ) {
+                onMoveFocusUp?.invoke()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun isCtrlActive(): Boolean = ctrlSticky
@@ -62,6 +158,48 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
     private fun buildButtons() {
         backendButton = addActionButton(ExecutionBackend.ROOT.badge) { showBackendMenu() }
         modeButton = addActionButton(MonitorMode.HTOP.badge) { showMonitorModeMenu() }
+
+        if (verticalSidebar) {
+            overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }
+            addActionButton("KB") { onToggleKeyboard?.invoke() }
+            addBytesButton("ESC", byteArrayOf(0x1B))
+            addBytesButton("TAB", byteArrayOf('\t'.code.toByte()))
+            ctrlButton = addActionButton("CTRL") {
+                ctrlSticky = !ctrlSticky
+                updateCtrlStyle()
+            }
+            addBytesButton("SPC", " ".toByteArray())
+            updateCtrlStyle()
+
+            addRepeatableKeyButton("←", KeyEvent.KEYCODE_DPAD_LEFT)
+            addRepeatableKeyButton("→", KeyEvent.KEYCODE_DPAD_RIGHT)
+            addRepeatableKeyButton("↑", KeyEvent.KEYCODE_DPAD_UP)
+            addRepeatableKeyButton("↓", KeyEvent.KEYCODE_DPAD_DOWN)
+
+            addBytesButton("/", "/".toByteArray())
+            addBytesButton("\\", "\\".toByteArray())
+            addKeyCodeButton("PGUP", KeyEvent.KEYCODE_PAGE_UP)
+            addKeyCodeButton("PGDN", KeyEvent.KEYCODE_PAGE_DOWN)
+            addKeyCodeButton("HOME", KeyEvent.KEYCODE_MOVE_HOME)
+            addKeyCodeButton("END", KeyEvent.KEYCODE_MOVE_END)
+
+            addKeyCodeButton("F1", KeyEvent.KEYCODE_F1)
+            addKeyCodeButton("F2", KeyEvent.KEYCODE_F2)
+            addKeyCodeButton("F3", KeyEvent.KEYCODE_F3)
+            addKeyCodeButton("F4", KeyEvent.KEYCODE_F4)
+            addKeyCodeButton("F5", KeyEvent.KEYCODE_F5)
+            addKeyCodeButton("F6", KeyEvent.KEYCODE_F6)
+            addKeyCodeButton("F7", KeyEvent.KEYCODE_F7)
+            addKeyCodeButton("F8", KeyEvent.KEYCODE_F8)
+            addKeyCodeButton("F9", KeyEvent.KEYCODE_F9)
+            addKeyCodeButton("F10", KeyEvent.KEYCODE_F10)
+
+            addActionButton("A-") { onZoomDelta?.invoke(-1f) }
+            addActionButton("A+") { onZoomDelta?.invoke(+1f) }
+            addActionButton("CPY") { onCopyRequested?.invoke() }
+            addActionButton("↻") { onRestartRequested?.invoke() }
+            return
+        }
 
         addActionButton("KB") { onToggleKeyboard?.invoke() }
         addBytesButton("ESC", byteArrayOf(0x1B))
@@ -124,6 +262,34 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
         }
     }
 
+    fun setOverscanPreset(preset: TvOverscanPreset) {
+        currentOverscan = preset
+        val btn = overscanButton ?: return
+        btn.text = preset.badge
+        when (preset) {
+            TvOverscanPreset.NONE -> applyBadgeStyle(btn, 0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFF8B949E.toInt())
+            TvOverscanPreset.COMPACT -> applyBadgeStyle(btn, 0xFF132F38.toInt(), 0xFF22D3EE.toInt(), 0xFF67E8F9.toInt())
+            TvOverscanPreset.STANDARD -> applyBadgeStyle(btn, 0xFF1F2D42.toInt(), 0xFF58A6FF.toInt(), 0xFF93C5FD.toInt())
+            TvOverscanPreset.WIDE -> applyBadgeStyle(btn, 0xFF2B2313.toInt(), 0xFFD29922.toInt(), 0xFFFACC15.toInt())
+        }
+    }
+
+    private fun updateBarFocusState() {
+        val focused = hasFocus()
+        focusHintView?.let { hint ->
+            if (focused) {
+                hint.setText(R.string.tv_hint_menu_to_hide)
+                hint.setTextColor(0xFF67E8F9.toInt())
+                hint.background = createStaticPillDrawable(0xFF132F38.toInt(), 0xFF22D3EE.toInt())
+            } else {
+                hint.setText(R.string.tv_hint_menu_to_bar)
+                hint.setTextColor(0xFF8B949E.toInt())
+                hint.background = createStaticPillDrawable(0xFF0D0F12.toInt(), 0xFF30363D.toInt())
+            }
+        }
+        onBarFocusChanged?.invoke(focused)
+    }
+
     private fun showBackendMenu() {
         val options = listOf(
             ExecutionBackend.ROOT to "Root (su)",
@@ -145,6 +311,14 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
         }
         showOptionMenu(modeButton, options, currentMode) { selected ->
             onSelectMonitorMode?.invoke(selected)
+        }
+    }
+
+    private fun showOverscanMenu() {
+        val anchor = overscanButton ?: return
+        val options = TvOverscanPreset.entries.map { it to it.label }
+        showOptionMenu(anchor, options, currentOverscan) { selected ->
+            onSelectOverscan?.invoke(selected)
         }
     }
 
@@ -185,20 +359,54 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
         btn.apply {
             text = label
             setTextColor(0xFFE6EDF3.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (verticalSidebar) 11f else 12f)
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
-            minWidth = dp(40)
-            setPadding(dp(9), dp(4), dp(9), dp(4))
+            minWidth = if (verticalSidebar) 0 else dp(40)
+            if (verticalSidebar) {
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+            } else {
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+            }
+            isFocusable = true
+            isFocusableInTouchMode = false
             background = createPillDrawable(0xFF21262D.toInt(), 0xFF30363D.toInt())
+            if (verticalSidebar) {
+                setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
+            }
         }
-        val lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            dp(32),
-        ).apply {
-            marginEnd = dp(4)
+        if (verticalSidebar) {
+            val rowLayout = pendingRow ?: LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }.also { newRow ->
+                pendingRow = newRow
+                val rowLp = LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = dp(3)
+                }
+                container.addView(newRow, rowLp)
+            }
+            val isFirstCol = rowLayout.isEmpty()
+            btn.tag = if (isFirstCol) COL_LEFT else COL_RIGHT
+            val cellLp = LayoutParams(0, dp(28), 1f).apply {
+                marginEnd = if (isFirstCol) dp(3) else 0
+            }
+            rowLayout.addView(btn, cellLp)
+            if (!isFirstCol) {
+                pendingRow = null
+            }
+        } else {
+            val lp = LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(32),
+            ).apply {
+                marginEnd = dp(4)
+            }
+            container.addView(btn, lp)
         }
-        row.addView(btn, lp)
         return btn
     }
 
@@ -251,6 +459,19 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
                 else -> false
             }
         }
+        btn.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_DPAD_CENTER ||
+                key == KeyEvent.KEYCODE_ENTER ||
+                key == KeyEvent.KEYCODE_NUMPAD_ENTER
+            ) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    onSpecialKeyCode?.invoke(keyCode)
+                }
+                true
+            } else {
+                false
+            }
+        }
     }
 
     private fun updateCtrlStyle() {
@@ -263,12 +484,36 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
         }
     }
 
-    private fun createPillDrawable(fill: Int, stroke: Int): GradientDrawable =
+    private fun createStaticPillDrawable(fill: Int, stroke: Int): GradientDrawable =
         GradientDrawable().apply {
             cornerRadius = dp(6).toFloat()
             setColor(fill)
             setStroke(1, stroke)
         }
+
+    private fun createPillDrawable(fill: Int, stroke: Int): Drawable {
+        val radius = dp(6).toFloat()
+        val focused = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(0xFF1F6FEB.toInt())
+            setStroke(dp(2).coerceAtLeast(2), 0xFF58A6FF.toInt())
+        }
+        val pressed = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(0xFF30363D.toInt())
+            setStroke(dp(1).coerceAtLeast(1), 0xFF58A6FF.toInt())
+        }
+        val normal = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(fill)
+            setStroke(1, stroke)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(StateSet.WILD_CARD, normal)
+        }
+    }
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(
@@ -276,4 +521,9 @@ class ExtraKeysBar(context: Context) : HorizontalScrollView(context), TerminalVi
             value.toFloat(),
             resources.displayMetrics,
         ).toInt()
+
+    companion object {
+        private const val COL_LEFT = "col_left"
+        private const val COL_RIGHT = "col_right"
+    }
 }
