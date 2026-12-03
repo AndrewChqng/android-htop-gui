@@ -51,7 +51,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 export ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
-export API="${API:-24}"
+export API="${API:-21}"
 export WORK="$WORK_DIR"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
 
@@ -99,8 +99,9 @@ fi
 
 mkdir -p "$WORK_DIR"
 
-# Provide a compat <langinfo.h> shim when targeting Android API < 26 so ncurses and htop
-# retain full UTF-8 CODESET detection without calling nl_langinfo@LIBC_O.
+# Provide compat <langinfo.h> and <wctype.h> shims when targeting Android API < 26 so ncurses and
+# htop retain UTF-8 CODESET detection and full Unicode iswprint() classification on Android 5.x
+# (whose Bionic libc returns 0 for iswprint() on box-drawing/symbol glyphs like ▽, ├, ─).
 COMPAT_INC_DIR="$WORK_DIR/compat-include"
 mkdir -p "$COMPAT_INC_DIR"
 cat > "$COMPAT_INC_DIR/langinfo.h" <<'EOF'
@@ -123,6 +124,37 @@ static inline char *nl_langinfo(nl_item __item) {
     }
     return __empty;
 }
+#endif
+
+#endif
+EOF
+
+cat > "$COMPAT_INC_DIR/wctype.h" <<'EOF'
+#ifndef ANDROID_HTOP_COMPAT_WCTYPE_H
+#define ANDROID_HTOP_COMPAT_WCTYPE_H
+#ifdef __clang__
+#pragma clang system_header
+#endif
+#include_next <wctype.h>
+
+#if defined(__ANDROID__) && defined(__ANDROID_API__) && (__ANDROID_API__ < 26)
+static inline int __android_htop_iswprint(wint_t __wc) {
+    unsigned long __cp = (unsigned long)__wc;
+    if ((iswprint)(__wc)) {
+        return 1;
+    }
+    if (__cp < 0xA0UL || __cp == 0xADUL) {
+        return 0;
+    }
+    if (__cp > 0x10FFFFUL || (__cp >= 0xD800UL && __cp <= 0xDFFFUL) ||
+        (__cp >= 0xFDD0UL && __cp <= 0xFDEFUL) || ((__cp & 0xFFFEUL) == 0xFFFEUL) ||
+        __cp == 0x2028UL || __cp == 0x2029UL) {
+        return 0;
+    }
+    return 1;
+}
+#undef iswprint
+#define iswprint(__wc) __android_htop_iswprint(__wc)
 #endif
 
 #endif

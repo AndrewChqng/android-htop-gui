@@ -37,21 +37,18 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import com.andrewchqng.htop.pty.BackendFlavor
 import com.andrewchqng.htop.pty.BackendSelector
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.HtopCommandBuilder
 import com.andrewchqng.htop.pty.MonitorMode
-import com.andrewchqng.htop.pty.PtySession
 import com.andrewchqng.htop.pty.TerminalSession
-import com.andrewchqng.htop.shizuku.ShizukuHelper
-import com.andrewchqng.htop.shizuku.ShizukuPtySession
 import com.andrewchqng.htop.terminal.TerminalEmulator
 import com.andrewchqng.htop.ui.ExtraKeysBar
 import com.andrewchqng.htop.ui.InputEncoder
 import com.andrewchqng.htop.ui.TerminalView
 import com.andrewchqng.htop.ui.TvMenuState
 import com.andrewchqng.htop.ui.TvOverscanPreset
-import rikka.shizuku.Shizuku
 import java.io.File
 
 class MainActivity : Activity() {
@@ -66,7 +63,6 @@ class MainActivity : Activity() {
     private var session: TerminalSession? = null
     private var monitorMode = MonitorMode.HTOP
     private var activeBackend = ExecutionBackend.ROOT
-    private var pendingShizukuStart = false
     private var hasStartedOnce = false
     private var lastCols = 0
     private var lastRows = 0
@@ -86,27 +82,7 @@ class MainActivity : Activity() {
     private var tvBarToast: Toast? = null
     private var bannerFirstButton: Button? = null
     private var bannerBundledButton: Button? = null
-
-    private val shizukuPermissionListener =
-        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-            if (requestCode == SHIZUKU_REQ_CODE) {
-                runOnUiThread {
-                    if (!isDestroyed && !isFinishing && pendingShizukuStart) {
-                        pendingShizukuStart = false
-                        if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                            startSession(ExecutionBackend.SHIZUKU)
-                        } else {
-                            appendTerminalNotice("Shizuku permission denied.\r\n")
-                            showExitBanner("${monitorMode.label} (shizuku) denied")
-                        }
-                    }
-                }
-            }
-        }
-
-    private val shizukuBinderListener = Shizuku.OnBinderReceivedListener {
-        // Binder became available while activity is alive
-    }
+    private lateinit var flavorSessionHost: BackendFlavor.SessionHost
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -184,9 +160,9 @@ class MainActivity : Activity() {
         }
         bannerFirstButton = restartRootBtn
         bannerActionsRow.addView(restartRootBtn)
-        bannerActionsRow.addView(makeBannerButton(getString(R.string.btn_use_shizuku)) {
-            selectBackend(prefs, ExecutionBackend.SHIZUKU)
-        })
+        BackendFlavor.addExtraBannerButtons(bannerActionsRow, ::makeBannerButton) { backend ->
+            selectBackend(prefs, backend)
+        }
         bannerActionsRow.addView(makeBannerButton(getString(R.string.btn_run_non_root)) {
             selectBackend(prefs, ExecutionBackend.NON_ROOT)
         })
@@ -261,10 +237,12 @@ class MainActivity : Activity() {
             windowInsets
         }
 
-        runCatching {
-            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
-            Shizuku.addBinderReceivedListener(shizukuBinderListener)
-        }
+        flavorSessionHost = BackendFlavor.SessionHost(
+            activity = this,
+            onNotice = ::appendTerminalNotice,
+            onBanner = ::showExitBanner,
+            onStartBackend = ::startSession,
+        ).also { it.register() }
 
         wireCallbacks(prefs)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -275,7 +253,7 @@ class MainActivity : Activity() {
                 cb,
             )
         }
-        terminalView.requestFocus()
+        syncDefaultFocus()
     }
 
     override fun onStart() {
@@ -328,7 +306,7 @@ class MainActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isTvDevice && event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                cycleTvMenuState()
+                toggleTvMenuState()
             }
             return true
         }
@@ -337,7 +315,11 @@ class MainActivity : Activity() {
 
     private fun handleBackNavigation() {
         if (extraKeysBar.hasFocus()) {
-            focusTerminalOrBanner()
+            if (isTvDevice) {
+                toggleTvMenuState()
+            } else {
+                focusTerminalOrBanner()
+            }
             return
         }
         if (session?.isRunning() != true || exitBanner.isVisible) {
@@ -487,7 +469,7 @@ class MainActivity : Activity() {
 
         terminalView.onToggleToolbarFocus = {
             if (isTvDevice) {
-                cycleTvMenuState()
+                toggleTvMenuState()
             } else {
                 extraKeysBar.focusFirstButton()
             }
@@ -552,7 +534,19 @@ class MainActivity : Activity() {
         if (restoreBarFocus && barVisible && !rootLayout.isInTouchMode) {
             extraKeysBar.focusOrientationButton()
         } else {
-            focusTerminalOrBanner()
+            syncDefaultFocus()
+        }
+    }
+
+    private fun syncDefaultFocus() {
+        if (exitBanner.isVisible) {
+            (bannerBundledButton ?: bannerFirstButton)?.requestFocus()
+        } else if (isTvDevice && extraKeysBar.isVisible) {
+            if (!extraKeysBar.hasFocus()) {
+                extraKeysBar.focusFirstButton()
+            }
+        } else {
+            terminalView.requestFocus()
         }
     }
 
@@ -564,25 +558,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun cycleTvMenuState() {
-        val next = TvMenuState.current(
-            barVisible = extraKeysBar.isVisible,
-            barFocused = extraKeysBar.hasFocus(),
-        ).next()
+    private fun toggleTvMenuState() {
+        val next = TvMenuState.current(barVisible = extraKeysBar.isVisible).next()
         when (next) {
-            TvMenuState.TERMINAL_WITH_BAR -> {
-                tvBarToast?.cancel()
-                extraKeysBar.isVisible = true
-                barDivider.isVisible = true
-                focusTerminalOrBanner()
-            }
-            TvMenuState.BAR_FOCUSED -> {
+            TvMenuState.BAR_SHOWN -> {
                 tvBarToast?.cancel()
                 extraKeysBar.isVisible = true
                 barDivider.isVisible = true
                 extraKeysBar.focusFirstButton()
             }
-            TvMenuState.TERMINAL_BAR_HIDDEN -> {
+            TvMenuState.BAR_HIDDEN -> {
                 extraKeysBar.isVisible = false
                 barDivider.isVisible = false
                 barDivider.setBackgroundColor(0xFF30363D.toInt())
@@ -603,14 +588,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun parseRequestedBackend(intent: Intent?): ExecutionBackend? {
-        return when (intent?.getStringExtra(EXTRA_BACKEND)?.lowercase()) {
-            "root" -> ExecutionBackend.ROOT
-            "shizuku", "shz" -> ExecutionBackend.SHIZUKU
-            "non_root", "non-root", "user" -> ExecutionBackend.NON_ROOT
-            else -> null
-        }
-    }
+    private fun parseRequestedBackend(intent: Intent?): ExecutionBackend? =
+        BackendFlavor.parseBackendExtra(intent?.getStringExtra(EXTRA_BACKEND))
 
     private fun parseRequestedMode(intent: Intent?): MonitorMode? {
         return when (intent?.getStringExtra(EXTRA_MODE)?.lowercase()) {
@@ -669,7 +648,7 @@ class MainActivity : Activity() {
     private fun startSession(backend: ExecutionBackend) {
         session?.close()
         session = null
-        pendingShizukuStart = false
+        flavorSessionHost.onSessionReset()
         activeBackend = backend
         extraKeysBar.setBackend(backend)
         val activeMode = monitorMode
@@ -686,32 +665,7 @@ class MainActivity : Activity() {
         terminalView.emulator = newEmulator
         exitBanner.visibility = View.GONE
 
-        if (backend == ExecutionBackend.SHIZUKU) {
-            if (!ShizukuHelper.isRunning()) {
-                appendTerminalNotice("Shizuku service is not running. Start Shizuku app first.\r\n")
-                showExitBanner("${activeMode.label} (shizuku) unavailable")
-                return
-            }
-            if (!ShizukuHelper.isPermissionGranted()) {
-                pendingShizukuStart = true
-                appendTerminalNotice("Requesting Shizuku permission...\r\n")
-                if (!ShizukuHelper.requestPermission(SHIZUKU_REQ_CODE)) {
-                    pendingShizukuStart = false
-                    showExitBanner("${activeMode.label} (shizuku) permission failed")
-                }
-                return
-            }
-        }
-
-        val configDir: String
-        val homeDir: String
-        if (backend == ExecutionBackend.SHIZUKU) {
-            configDir = "/data/local/tmp/.android-htop-config"
-            homeDir = "/data/local/tmp"
-        } else {
-            configDir = File(filesDir, "config").apply { mkdirs() }.absolutePath
-            homeDir = filesDir.absolutePath
-        }
+        val (configDir, homeDir) = BackendFlavor.configPaths(filesDir, backend)
 
         val command = HtopCommandBuilder.buildCommand(
             configDir = configDir,
@@ -736,22 +690,14 @@ class MainActivity : Activity() {
             }
         }
 
-        val newSession: TerminalSession = if (backend == ExecutionBackend.SHIZUKU) {
-            ShizukuPtySession(
-                context = this,
-                command = command,
-                envp = envp,
-                outputListener = onOutput,
-                exitListener = onExit,
-            )
-        } else {
-            PtySession(
-                command = command,
-                envp = envp,
-                onOutput = onOutput,
-                onExit = onExit,
-            )
-        }
+        val newSession = flavorSessionHost.createSession(
+            backend = backend,
+            modeLabel = activeMode.label,
+            command = command,
+            envp = envp,
+            onOutput = onOutput,
+            onExit = onExit,
+        ) ?: return
         createdSession = newSession
         session = newSession
         if (!newSession.start(rows, cols, lastWidthPx, lastHeightPx)) {
@@ -760,7 +706,9 @@ class MainActivity : Activity() {
         } else if (isTvDevice) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        terminalView.requestFocus()
+        if (!exitBanner.isVisible) {
+            syncDefaultFocus()
+        }
     }
 
     private fun appendTerminalNotice(text: String) {
@@ -793,13 +741,9 @@ class MainActivity : Activity() {
             }
             backCallback = null
         }
-        runCatching {
-            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
-            Shizuku.removeBinderReceivedListener(shizukuBinderListener)
-        }
         session?.close()
         session = null
-        ShizukuPtySession.release(this)
+        flavorSessionHost.destroy()
         super.onDestroy()
     }
 
@@ -858,7 +802,6 @@ class MainActivity : Activity() {
         private const val EXTRA_OVERSCAN = "overscan"
         private const val EXTRA_BAR = "bar"
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"
-        private const val SHIZUKU_REQ_CODE = 4201
         private const val BACK_EXIT_WINDOW_MS = 2000L
     }
 }

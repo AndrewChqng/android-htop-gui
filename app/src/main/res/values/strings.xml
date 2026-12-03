@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name">htop</string>
     <string name="btn_restart_root">Restart (Root)</string>
-    <string name="btn_use_shizuku">Use Shizuku</string>
     <string name="btn_run_non_root">Run Non-Root</string>
     <string name="btn_system_htop">System htop</string>
     <string name="btn_bundled_htop">Bundled htop</string>
@@ -10,7 +9,6 @@
     <string name="btn_close">Close</string>
     <string name="toast_press_back_to_exit">Sent ESC — press Back again to exit</string>
     <string name="toast_copied_snapshot">Copied terminal snapshot to clipboard</string>
-    <string name="tv_hint_menu_to_bar">≡ MENU → BAR</string>
     <string name="tv_hint_menu_to_hide">≡ MENU → HIDE</string>
     <string name="toast_tv_bar_hidden">Bar hidden — press ≡ MENU to show</string>
     <string name="cd_switch_bar_horizontal">Switch to horizontal bottom bar</string>

@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.isEmpty
 import com.andrewchqng.htop.R
+import com.andrewchqng.htop.pty.BackendFlavor
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.MonitorMode
 
@@ -114,8 +115,8 @@ class ExtraKeysBar @JvmOverloads constructor(
 
         if (showTvMenuHint) {
             val hint = TextView(context).apply {
-                setText(R.string.tv_hint_menu_to_bar)
-                setTextColor(0xFF8B949E.toInt())
+                setText(R.string.tv_hint_menu_to_hide)
+                setTextColor(0xFF67E8F9.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 gravity = Gravity.CENTER
@@ -126,7 +127,7 @@ class ExtraKeysBar @JvmOverloads constructor(
                 }
                 isFocusable = false
                 isFocusableInTouchMode = false
-                background = createStaticPillDrawable(0xFF0D0F12.toInt(), 0xFF30363D.toInt())
+                background = createStaticPillDrawable(0xFF132F38.toInt(), 0xFF22D3EE.toInt())
             }
             val hintLp = if (verticalSidebar) {
                 LayoutParams(
@@ -198,13 +199,23 @@ class ExtraKeysBar @JvmOverloads constructor(
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (verticalSidebar) {
+            if (showTvMenuHint) {
+                if (verticalSidebar &&
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT &&
+                    findFocus()?.tag == COL_RIGHT
+                ) {
+                    return true
+                }
+                if (!verticalSidebar && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    return true
+                }
+            } else if (verticalSidebar) {
                 if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && findFocus()?.tag == COL_RIGHT) {
                     onMoveFocusUp?.invoke()
                     return true
                 }
             } else if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-                (!showTvMenuHint && event.keyCode == KeyEvent.KEYCODE_MENU)
+                event.keyCode == KeyEvent.KEYCODE_MENU
             ) {
                 onMoveFocusUp?.invoke()
                 return true
@@ -333,11 +344,8 @@ class ExtraKeysBar @JvmOverloads constructor(
     fun setBackend(backend: ExecutionBackend) {
         currentBackend = backend
         backendButton.text = backend.badge
-        when (backend) {
-            ExecutionBackend.ROOT -> applyBadgeStyle(backendButton, 0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
-            ExecutionBackend.SHIZUKU -> applyBadgeStyle(backendButton, 0xFF132F38.toInt(), 0xFF22D3EE.toInt(), 0xFF67E8F9.toInt())
-            ExecutionBackend.NON_ROOT -> applyBadgeStyle(backendButton, 0xFF2B2313.toInt(), 0xFFD29922.toInt(), 0xFFFACC15.toInt())
-        }
+        val (fill, stroke, text) = BackendFlavor.badgeColors(backend)
+        applyBadgeStyle(backendButton, fill, stroke, text)
     }
 
     fun setOverscanPreset(preset: TvOverscanPreset) {
@@ -355,12 +363,11 @@ class ExtraKeysBar @JvmOverloads constructor(
     private fun updateBarFocusState() {
         val focused = hasFocus()
         focusHintView?.let { hint ->
+            hint.setText(R.string.tv_hint_menu_to_hide)
             if (focused) {
-                hint.setText(R.string.tv_hint_menu_to_hide)
                 hint.setTextColor(0xFF67E8F9.toInt())
                 hint.background = createStaticPillDrawable(0xFF132F38.toInt(), 0xFF22D3EE.toInt())
             } else {
-                hint.setText(R.string.tv_hint_menu_to_bar)
                 hint.setTextColor(0xFF8B949E.toInt())
                 hint.background = createStaticPillDrawable(0xFF0D0F12.toInt(), 0xFF30363D.toInt())
             }
@@ -369,11 +376,7 @@ class ExtraKeysBar @JvmOverloads constructor(
     }
 
     private fun showBackendMenu() {
-        val options = listOf(
-            ExecutionBackend.ROOT to "Root (su)",
-            ExecutionBackend.SHIZUKU to "Shizuku",
-            ExecutionBackend.NON_ROOT to "Non-Root",
-        )
+        val options = BackendFlavor.menuOptions()
         showOptionMenu(backendButton, options, currentBackend) { selected ->
             onSelectBackend?.invoke(selected)
         }

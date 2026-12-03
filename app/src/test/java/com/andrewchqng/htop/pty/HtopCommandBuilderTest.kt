@@ -140,6 +140,22 @@ class HtopCommandBuilderTest {
     }
 
     @Test
+    fun testBuildCommandAndroid5ToolboxAndSuperSuCompat() {
+        val bundled = HtopCommandBuilder.buildCommand(
+            configDir = "/data/data/pkg/files/config",
+            homeDir = "/data/data/pkg/files",
+            asRoot = true,
+            mode = MonitorMode.BUNDLED_HTOP,
+            bundledHtopPath = "/data/app/pkg/lib/arm/libhtop_bundled.so",
+        )
+        assertTrue(bundled.contains("cmp \"\$BUNDLED\" \"\$TMP_HTOP\" >/dev/null 2>&1"))
+        assertFalse(bundled.contains("cmp -s"))
+        assertTrue(bundled.contains("0|uid=0\\(*"))
+        assertTrue(bundled.contains("grep -q -- \"--interactive\""))
+        assertFalse(bundled.contains("grep -q -- \"-i\""))
+    }
+
+    @Test
     fun testBuildEnvironmentSetsExpectedVars() {
         val env = HtopCommandBuilder.buildEnvironment("/tmp/home", "/tmp/cfg")
         val map = env.associate { entry ->

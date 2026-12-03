@@ -26,7 +26,7 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
   - **Touch**: Tap any process row, column header (to sort by `CPU%`, `MEM%`, `PID`, `TIME+`), or `F1`–`F10` footer key (`SGR 1006` mouse reporting); drag vertically to scroll; drag horizontally to pan command lines; pinch-to-zoom font size (`7sp`–`28sp`) with live `TIOCSWINSZ` / `SIGWINCH` terminal reflow.
   - **Extra-Keys Toolbar**: Leading **`ROOT`/`SHZ`/`USER`** and **`HTOP`/`BND`/`TOP`** popup pickers, virtual keyboard toggle (`KB`), `ESC`, `TAB`, sticky `CTRL`, auto-repeating arrow keys (`←`/`↓`/`↑`/`→`), `/`, `\`, `SPC`, `PGUP`, `PGDN`, `HOME`, `END`, `F1`–`F10`, clipboard snapshot (`CPY`), font zoom (`A-`/`A+`), session restart (`↻`), and a trailing curved-arrow orientation toggle (plus trailing `OV*` overscan picker on TV) at the end of the bar to switch live between horizontal bottom bar and 2-column vertical left sidebar.
   - **Hardware Peripherals & Navigation**: Full USB/Bluetooth keyboard (`F1`–`F12`, `Ctrl`/`Alt`/`Shift` combos), mouse click + scroll wheel (`AXIS_VSCROLL`/`AXIS_HSCROLL`), Back sends `ESC` first (double-Back exits), and background pause (`SIGSTOP`/`SIGCONT`) avoids battery drain when minimized.
-  - **Android TV / Fire TV (`LEANBACK_LAUNCHER`)**: 16:9 vector launcher banner, 10-foot default font sizing, 2-column vertical left sidebar with a dynamic `≡ MENU → BAR` / `≡ MENU → HIDE` focus indicator, configurable overscan presets (`OV0` 0% / `OV2` 2.5% / `OV5` 5% / `OV7` 7.5%), and full D-pad remote control (`OK`/`DPAD_CENTER` = Enter, `Channel Up/Down` & `Rewind/Fast-Forward` = `PGUP`/`PGDN`, `MENU` or long-press `OK` cycles `Terminal → Sidebar → Fullscreen (bar hidden)`, `DPAD_RIGHT` / `Back` = return to terminal / `ESC`).
+  - **Android TV / Fire TV (`LEANBACK_LAUNCHER`)**: 16:9 vector launcher banner, 10-foot default font sizing, 2-column vertical left sidebar with `≡ MENU → HIDE` indicator, configurable overscan presets (`OV0` 0% / `OV2` 2.5% / `OV5` 5% / `OV7` 7.5%), and full D-pad remote control (`OK`/`DPAD_CENTER` = Enter, `Channel Up/Down` & `Rewind/Fast-Forward` = `PGUP`/`PGDN`, `MENU` or long-press `OK` toggles between showing/focusing the action bar and hiding it to focus fullscreen `htop`, `Back` = close bar / `ESC`).
 
 ---
 
@@ -45,17 +45,18 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
 | Android TV 2-Column Vertical Sidebar | Android TV Horizontal Bottom Bar & Trailing Toggle |
 | :---: | :---: |
 | ![Android TV 2-column vertical left sidebar](docs/screenshots/tv-vertical-sidebar.png) | ![Android TV horizontal bottom bar with trailing OV0 and orientation toggle](docs/screenshots/tv-horizontal-bar.png) |
-| **Android TV Vertical Sidebar (`ROOT` + `BND`)** — bundled `htop 3.5.3`, `≡ MENU → BAR` focus hint, `KB`, D-pad/function keys, and trailing `OV0` / orientation toggle | **Android TV Horizontal Bar (`ROOT` + `BND`)** — live-switched via the trailing curved-arrow toggle (`≡ MENU → HIDE` pinned at left, `OV0` + toggle at right) |
+| **Android TV Vertical Sidebar (`ROOT` + `BND`)** — bundled `htop 3.5.3`, `≡ MENU → HIDE` toggle hint, `KB`, D-pad/function keys, and trailing `OV0` / orientation toggle | **Android TV Horizontal Bar (`ROOT` + `BND`)** — live-switched via the trailing curved-arrow toggle (`≡ MENU → HIDE` pinned at left, `OV0` + toggle at right) |
 
 ---
 
 ## Download & Install
 
-### Android Requirements
+### Android Requirements & Build Flavors
 
-- **Minimum Android version:** Android 7.0 (API 24)
-- **Target Android version:** Android 16 (API 36)
-- **Compile SDK:** Android 16 (API 36)
+Two product flavors are built from the same source tree:
+
+- **`standard`** (default): **Android 7.0 (API 24) – Android 16 (API 36)** · Root (`su`), Shizuku (`SHZ`), & Non-Root (`USER`) · v2/v3 APK signing
+- **`legacy`**: **Android 5.0 (API 21) – Android 16 (API 36)** · Root (`su` / SuperSU / Magisk) & Non-Root (`USER`), Shizuku excluded · v1/v2/v3 APK signing (`versionNameSuffix = "-legacy"`)
 
 Root and Shizuku features require an appropriately configured root solution or
 the separately installed Shizuku app. All monitor modes work only to the extent
@@ -65,16 +66,28 @@ allowed by the device's Android and SELinux process-visibility policies.
 Click the **[Get it on Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.andrewchqng.htop%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAndrewChqng%2Fandroid-htop-gui%22%2C%22author%22%3A%22AndrewChqng%22%2C%22name%22%3A%22Android%20htop%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%7D%22%7D)** badge above or add `https://github.com/AndrewChqng/android-htop-gui` in [Obtainium](https://github.com/ImranR98/Obtainium). With architecture filtering enabled, Obtainium automatically downloads the slim per-ABI APK for your device.
 
 ### Option 2: GitHub Releases (Per-ABI Split APKs, Universal APK, or `.apks`)
-Download the latest v2/v3-signed package from [**GitHub Releases**](https://github.com/AndrewChqng/android-htop-gui/releases/latest):
+Download the latest **`standard`** (Android 7.0+, v2/v3-signed) or **`legacy`** (Android 5.0–6.0+, v1/v2/v3-signed, Shizuku-free) package from [**GitHub Releases**](https://github.com/AndrewChqng/android-htop-gui/releases/latest):
 
-| Package | Size | Target Devices |
+| Package (`standard`, Android 7.0+) | Size | Target Devices |
 | :--- | :---: | :--- |
-| `android-htop-gui-v*-arm64-v8a-release.apk` | ~399 KB | Modern 64-bit ARM phones & tablets (`arm64-v8a`) |
-| `android-htop-gui-v*-armeabi-v7a-release.apk` | ~376 KB | 32-bit ARM devices (`armeabi-v7a`) |
-| `android-htop-gui-v*-x86_64-release.apk` | ~402 KB | `x86_64` tablets, ChromeOS, Waydroid & Android emulators |
-| `android-htop-gui-v*-x86-release.apk` | ~398 KB | Legacy 32-bit `x86` tablets & Android emulators |
-| `android-htop-gui-v*-universal-release.apk` | ~1.2 MB | Universal standalone APK containing all ABIs |
+| `android-htop-gui-v*-arm64-v8a-release.apk` | ~419 KB | Modern 64-bit ARM phones & tablets (`arm64-v8a`) |
+| `android-htop-gui-v*-armeabi-v7a-release.apk` | ~398 KB | 32-bit ARM devices (`armeabi-v7a`) |
+| `android-htop-gui-v*-x86_64-release.apk` | ~423 KB | `x86_64` tablets, ChromeOS, Waydroid & Android emulators |
+| `android-htop-gui-v*-x86-release.apk` | ~421 KB | Legacy 32-bit `x86` tablets & Android emulators |
+| `android-htop-gui-v*-universal-release.apk` | ~1.3 MB | Universal standalone APK containing all ABIs |
 | `android-htop-gui-v*-release.apks` | ~1.3 MB | Split APK Set archive for Obtainium, SAI, App Manager & `bundletool` |
+
+For **Android 5.0–6.0** devices (or root-only setups without Shizuku), download the matching **`legacy`** build (`android-htop-gui-v*-legacy-<abi>-release.apk` ~377–401 KB, `-legacy-universal-release.apk` ~1.2 MB, or `-legacy-release.apks` ~1.3 MB).
+
+---
+
+## Tested Devices
+
+| Device | Android / ABI | Flavors Verified | Root / IPC & Notes |
+| :--- | :---: | :---: | :--- |
+| **Xiaomi Mi Box 3 (`MiBOX3` / `once`)** | Android 5.1.1 (API 22) / `armeabi-v7a` | `legacy` | SuperSU v2.82 (`su -c`), Android TV sidebar + `MENU` toggle, `ROOT + BND`, `USER + BND`/`TOP`, and UTF-8 `▽`/`△`/`F5` tree glyphs via `<wctype.h>` shim |
+| **Amazon Fire TV (`AFTKRT` / `karat`)** | Android 11 (API 30) / `armeabi-v7a` | `standard`, `legacy` | MagiskSU (`su -i -c`), Android TV vertical/horizontal toggle, `MENU` 2-state show/hide toggle, `OV0`–`OV7` overscan presets, bundled `htop 3.5.3` |
+| **Amazon Fire Max 11 (`KFSNWI` / `sunstone`)** | Android 17 (API 37) / `arm64-v8a` | `standard`, `legacy` | Magisk root (`legacy` `ROOT + BND` running `libhtop_bundled.so` as root); `standard` verified install, launch, `libhtoppty.so` load, and Shizuku binder handshake |
 
 ---
 
@@ -129,7 +142,7 @@ adb shell am start -n com.andrewchqng.htop/.MainActivity --es backend shizuku --
 - **Native PTY Bridge ([`pty.c`](app/src/main/cpp/pty.c), [`PtyNative.kt`](app/src/main/java/com/andrewchqng/htop/pty/PtyNative.kt), [`PtySession.kt`](app/src/main/java/com/andrewchqng/htop/pty/PtySession.kt))**:
   - Opens `/dev/ptmx` with `TIOCSWINSZ`, `IUTF8`, 16 KB page-size alignment (`-Wl,-z,max-page-size=16384`), and clean FD/signal hygiene before `execve("/system/bin/sh", ...)`.
   - Dedicated reader, writer, and `waitpid` threads keep UI rendering and touch callbacks lock-free.
-- **Shizuku `UserService` IPC ([`ShizukuPtyService.kt`](app/src/main/java/com/andrewchqng/htop/shizuku/ShizukuPtyService.kt), [`ShizukuPtySession.kt`](app/src/main/java/com/andrewchqng/htop/shizuku/ShizukuPtySession.kt))**:
+- **Shizuku `UserService` IPC (`standard` flavor: [`ShizukuPtyService.kt`](app/src/standard/java/com/andrewchqng/htop/shizuku/ShizukuPtyService.kt), [`ShizukuPtySession.kt`](app/src/standard/java/com/andrewchqng/htop/shizuku/ShizukuPtySession.kt))**:
   - Opens the PTY inside Shizuku's privileged process and bridges I/O over `ParcelFileDescriptor` kernel pipes (`PtyNative.bridgeFd`) with zero per-chunk Binder marshalling and automatic death-recipient cleanup.
 - **Command & Environment Builder ([`HtopCommandBuilder.kt`](app/src/main/java/com/andrewchqng/htop/pty/HtopCommandBuilder.kt))**:
   - Exports `TERM=xterm-256color`, `COLORTERM=truecolor`, `LANG=C.UTF-8`, auto-detects device `TERMINFO` (`/system_ext/etc/terminfo`, `/system/etc/terminfo`, Termux), and sets `XDG_CONFIG_HOME` so `htoprc` preferences persist across sessions.
@@ -158,18 +171,20 @@ ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/28.2.13676358 \
 
 Requirements: Android SDK (`compileSdk 36`, NDK `28.2.13676358`, CMake `3.22.1`), JDK 21, `adb`.
 
-Builds output per-ABI split APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and a combined `universal` APK under `app/build/outputs/apk/<buildType>/`, plus a single-variant `app-<buildType>.apks` archive under `app/build/outputs/apks/<buildType>/` when signing is configured:
+Builds output `standard` and `legacy` flavor per-ABI split APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and combined `universal` APKs under `app/build/outputs/apk/<flavor>/<buildType>/`, plus `.apks` archives under `app/build/outputs/apks/<flavor>/<buildType>/` when signing is configured:
 
 ```bash
 git clone --recurse-submodules https://github.com/AndrewChqng/android-htop-gui.git
 cd android-htop-gui
-JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew testDebugUnitTest assembleDebug
-adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew testDebugUnitTest assembleStandardDebug
+adb install -r app/build/outputs/apk/standard/debug/app-standard-arm64-v8a-debug.apk
+# Or build both standard (Android 7+) and legacy (Android 5+) APKs:
+JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew assembleDebug
 ```
 
 ### Release Signing
 
-Release builds use APK Signature Scheme v2/v3 (PKCS12, RSA 4096-bit, `isMinifyEnabled = true`, `isShrinkResources = true`, no Google dependency metadata blobs). Copy [`keystore.properties.example`](keystore.properties.example) to a gitignored `keystore.properties` file or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, then run:
+`standard` release builds use APK Signature Scheme v2/v3 (PKCS12, RSA 4096-bit) and `legacy` release builds add v1 JAR signing for Android 5.0–6.0 compatibility (`isMinifyEnabled = true`, `isShrinkResources = true`, no Google dependency metadata blobs). Copy [`keystore.properties.example`](keystore.properties.example) to a gitignored `keystore.properties` file or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, then run:
 
 ```bash
 JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew testDebugUnitTest assembleRelease

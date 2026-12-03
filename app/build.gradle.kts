@@ -20,8 +20,23 @@ android {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.5.1"
+        versionCode = 10
+        versionName = "1.5.2"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") {
+            dimension = "distribution"
+            isDefault = true
+            minSdk = 24
+            proguardFile("src/standard/proguard-rules.pro")
+        }
+        create("legacy") {
+            dimension = "distribution"
+            minSdk = 21
+            versionNameSuffix = "-legacy"
+        }
     }
 
     splits {
@@ -60,6 +75,16 @@ android {
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
                 enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
+            create("releaseLegacy") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
                 enableV4Signing = false
@@ -118,7 +143,7 @@ val ensureBundledHtop = tasks.register<Exec>("ensureBundledHtop") {
     val jniDir = layout.projectDirectory.dir("src/main/jniLibs").asFile
     val versionsFile = rootProject.file("third_party/VERSIONS.txt")
     val requiredAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-    val targetApi = (android.defaultConfig.minSdk ?: 24).toString()
+    val targetApi = (android.productFlavors.mapNotNull { it.minSdk }.minOrNull() ?: 21).toString()
     val forceFromSource = providers.gradleProperty("buildBundledHtopFromSource")
         .map { it.equals("true", ignoreCase = true) }
         .getOrElse(false)
@@ -146,10 +171,22 @@ tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(ensureBundledHtop)
 }
 
-tasks.matching { it.name == "buildReleasePreBundle" }.configureEach {
+val releaseLegacySigning = android.signingConfigs.findByName("releaseLegacy")
+if (releaseLegacySigning != null) {
+    androidComponents {
+        onVariants(selector().withFlavor("distribution" to "legacy").withBuildType("release")) { variant ->
+            variant.signingConfig.setConfig(releaseLegacySigning)
+        }
+    }
+}
+
+val flavorPreBundleNames = setOf("buildStandardReleasePreBundle", "buildLegacyReleasePreBundle")
+tasks.matching { it.name in flavorPreBundleNames }.configureEach {
     doFirst {
+        val flavorDir = if (name.contains("Legacy")) "legacyRelease" else "standardRelease"
+        val minifyTask = if (name.contains("Legacy")) "minifyLegacyReleaseWithR8" else "minifyStandardReleaseWithR8"
         val dir = layout.buildDirectory
-            .dir("intermediates/shrunk_resources_proto_format/release/minifyReleaseWithR8")
+            .dir("intermediates/shrunk_resources_proto_format/$flavorDir/$minifyTask")
             .get()
             .asFile
         dir.listFiles()
@@ -160,97 +197,103 @@ tasks.matching { it.name == "buildReleasePreBundle" }.configureEach {
 
 val hasReleaseSigning = android.signingConfigs.findByName("release") != null
 
-listOf("Debug" to "debug", "Release" to "release").forEach { (cap, lower) ->
-    val isSigningConfigured = (lower == "debug") || hasReleaseSigning
-    val packageApks = tasks.register("package${cap}Apks") {
-        onlyIf { isSigningConfigured }
-        dependsOn("makeApkFromBundleFor$cap")
-        mustRunAfter("package$cap", "create${cap}ApkListingFileRedirect")
-        val inputApks = layout.buildDirectory.file("intermediates/apks_from_bundle/$lower/makeApkFromBundleFor$cap/bundle.apks")
-        val outputApks = layout.buildDirectory.file("outputs/apks/$lower/app-$lower.apks")
-        inputs.file(inputApks)
-        outputs.file(outputApks)
-        doLast {
-            val inFile = inputApks.get().asFile
-            val outFile = outputApks.get().asFile
-            outFile.parentFile.mkdirs()
+listOf("standard" to "Standard", "legacy" to "Legacy").forEach { (flavorLower, flavorCap) ->
+    listOf("Debug" to "debug", "Release" to "release").forEach { (buildCap, buildLower) ->
+        val isSigningConfigured = (buildLower == "debug") || hasReleaseSigning
+        val variantCamel = "$flavorLower$buildCap"
+        val variantCap = "$flavorCap$buildCap"
+        val packageApks = tasks.register("package${variantCap}Apks") {
+            onlyIf { isSigningConfigured }
+            dependsOn("makeApkFromBundleFor$variantCap")
+            mustRunAfter("package$variantCap", "create${variantCap}ApkListingFileRedirect")
+            val inputApks = layout.buildDirectory.file(
+                "intermediates/apks_from_bundle/$variantCamel/makeApkFromBundleFor$variantCap/bundle.apks",
+            )
+            val outputApks = layout.buildDirectory.file("outputs/apks/$flavorLower/$buildLower/app-$flavorLower-$buildLower.apks")
+            inputs.file(inputApks)
+            outputs.file(outputApks)
+            doLast {
+                val inFile = inputApks.get().asFile
+                val outFile = outputApks.get().asFile
+                outFile.parentFile.mkdirs()
 
-            ZipFile(inFile).use { zipIn ->
-                val tocEntry = zipIn.getEntry("toc.pb")
-                    ?: error("Missing toc.pb in ${inFile.absolutePath}")
-                val originalToc = zipIn.getInputStream(tocEntry).use { BuildApksResult.parseFrom(it) }
-                val primaryVariant = originalToc.getVariant(0)
-                val appId = android.defaultConfig.applicationId ?: "com.andrewchqng.htop"
-                val pathRemap = LinkedHashMap<String, String>()
+                ZipFile(inFile).use { zipIn ->
+                    val tocEntry = zipIn.getEntry("toc.pb")
+                        ?: error("Missing toc.pb in ${inFile.absolutePath}")
+                    val originalToc = zipIn.getInputStream(tocEntry).use { BuildApksResult.parseFrom(it) }
+                    val primaryVariant = originalToc.getVariant(0)
+                    val appId = android.defaultConfig.applicationId ?: "com.andrewchqng.htop"
+                    val pathRemap = LinkedHashMap<String, String>()
 
-                val remappedApkSets = primaryVariant.apkSetList.map { apkSet ->
-                    val remappedDescriptions = apkSet.apkDescriptionList.map { desc ->
-                        val newPath = if (desc.hasSplitApkMetadata() && desc.splitApkMetadata.isMasterSplit) {
-                            "splits/$appId-base.apk"
-                        } else {
-                            val splitId = desc.splitApkMetadata.splitId.ifEmpty {
-                                desc.path.substringAfterLast('/').removePrefix("base-")
+                    val remappedApkSets = primaryVariant.apkSetList.map { apkSet ->
+                        val remappedDescriptions = apkSet.apkDescriptionList.map { desc ->
+                            val newPath = if (desc.hasSplitApkMetadata() && desc.splitApkMetadata.isMasterSplit) {
+                                "splits/$appId-base.apk"
+                            } else {
+                                val splitId = desc.splitApkMetadata.splitId.ifEmpty {
+                                    desc.path.substringAfterLast('/').removePrefix("base-")
+                                }
+                                "splits/$splitId.apk"
                             }
-                            "splits/$splitId.apk"
+                            pathRemap[desc.path] = newPath
+                            desc.toBuilder().setPath(newPath).build()
                         }
-                        pathRemap[desc.path] = newPath
-                        desc.toBuilder().setPath(newPath).build()
+                        apkSet.toBuilder()
+                            .clearApkDescription()
+                            .addAllApkDescription(remappedDescriptions)
+                            .build()
                     }
-                    apkSet.toBuilder()
-                        .clearApkDescription()
-                        .addAllApkDescription(remappedDescriptions)
+
+                    val cleanVariant = primaryVariant.toBuilder()
+                        .setTargeting(
+                            primaryVariant.targeting.toBuilder()
+                                .setSdkVersionTargeting(
+                                    SdkVersionTargeting.newBuilder()
+                                        .addValue(primaryVariant.targeting.sdkVersionTargeting.getValue(0))
+                                        .build(),
+                                )
+                                .build(),
+                        )
+                        .clearVariantNumber()
+                        .clearApkSet()
+                        .addAllApkSet(remappedApkSets)
                         .build()
-                }
+                    val cleanToc = originalToc.toBuilder()
+                        .clearVariant()
+                        .addVariant(cleanVariant)
+                        .clearLocalTestingInfo()
+                        .build()
 
-                val cleanVariant = primaryVariant.toBuilder()
-                    .setTargeting(
-                        primaryVariant.targeting.toBuilder()
-                            .setSdkVersionTargeting(
-                                SdkVersionTargeting.newBuilder()
-                                    .addValue(primaryVariant.targeting.sdkVersionTargeting.getValue(0))
-                                    .build(),
-                            )
-                            .build(),
-                    )
-                    .clearVariantNumber()
-                    .clearApkSet()
-                    .addAllApkSet(remappedApkSets)
-                    .build()
-                val cleanToc = originalToc.toBuilder()
-                    .clearVariant()
-                    .addVariant(cleanVariant)
-                    .clearLocalTestingInfo()
-                    .build()
-
-                ZipOutputStream(outFile.outputStream().buffered()).use { zipOut ->
-                    fun writeStoredEntry(name: String, bytes: ByteArray) {
-                        val crc = CRC32().apply { update(bytes) }.value
-                        val entry = ZipEntry(name).apply {
-                            method = ZipEntry.STORED
-                            size = bytes.size.toLong()
-                            compressedSize = bytes.size.toLong()
-                            this.crc = crc
-                            time = 347158860000L
+                    ZipOutputStream(outFile.outputStream().buffered()).use { zipOut ->
+                        fun writeStoredEntry(name: String, bytes: ByteArray) {
+                            val crc = CRC32().apply { update(bytes) }.value
+                            val entry = ZipEntry(name).apply {
+                                method = ZipEntry.STORED
+                                size = bytes.size.toLong()
+                                compressedSize = bytes.size.toLong()
+                                this.crc = crc
+                                time = 347158860000L
+                            }
+                            zipOut.putNextEntry(entry)
+                            zipOut.write(bytes)
+                            zipOut.closeEntry()
                         }
-                        zipOut.putNextEntry(entry)
-                        zipOut.write(bytes)
-                        zipOut.closeEntry()
-                    }
 
-                    writeStoredEntry("toc.pb", cleanToc.toByteArray())
-                    for ((oldPath, newPath) in pathRemap) {
-                        val entry = zipIn.getEntry(oldPath)
-                            ?: error("Missing split entry $oldPath in ${inFile.absolutePath}")
-                        val bytes = zipIn.getInputStream(entry).use { it.readBytes() }
-                        writeStoredEntry(newPath, bytes)
+                        writeStoredEntry("toc.pb", cleanToc.toByteArray())
+                        for ((oldPath, newPath) in pathRemap) {
+                            val entry = zipIn.getEntry(oldPath)
+                                ?: error("Missing split entry $oldPath in ${inFile.absolutePath}")
+                            val bytes = zipIn.getInputStream(entry).use { it.readBytes() }
+                            writeStoredEntry(newPath, bytes)
+                        }
                     }
                 }
             }
         }
-    }
-    if (isSigningConfigured) {
-        tasks.matching { it.name == "assemble$cap" }.configureEach {
-            finalizedBy(packageApks)
+        if (isSigningConfigured) {
+            tasks.matching { it.name == "assemble$variantCap" }.configureEach {
+                finalizedBy(packageApks)
+            }
         }
     }
 }
@@ -261,9 +304,18 @@ kotlin {
     }
 }
 
+tasks.register("testDebugUnitTest") {
+    dependsOn("testStandardDebugUnitTest", "testLegacyDebugUnitTest")
+}
+
+tasks.register("lintDebug") {
+    dependsOn("lintStandardDebug", "lintLegacyDebug")
+}
+
 dependencies {
-    implementation("androidx.core:core-ktx:1.18.0")
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    "standardImplementation"("androidx.core:core-ktx:1.18.0")
+    "standardImplementation"("dev.rikka.shizuku:api:13.1.5")
+    "standardImplementation"("dev.rikka.shizuku:provider:13.1.5")
+    "legacyImplementation"("androidx.core:core-ktx:1.15.0")
     testImplementation("junit:junit:4.13.2")
 }

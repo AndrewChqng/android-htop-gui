@@ -102,7 +102,7 @@ jobs:
 
       - name: Run unit tests
         if: steps.check.outputs.rebuild == 'true'
-        run: ./gradlew testDebugUnitTest --console=plain
+        run: ./gradlew testStandardDebugUnitTest testLegacyDebugUnitTest --console=plain
 
       - name: Commit and push updated version metadata
         if: steps.check.outputs.rebuild == 'true'

@@ -100,7 +100,7 @@ object HtopCommandBuilder {
                         appendQuotedArgs(extraArgs)
                         append("; elif [ -w /data/local/tmp ]; then ")
                         append("TMP_HTOP=/data/local/tmp/.android-htop-bundled; ")
-                        append("if ! cmp -s \"\$BUNDLED\" \"\$TMP_HTOP\" 2>/dev/null; then ")
+                        append("if ! cmp \"\$BUNDLED\" \"\$TMP_HTOP\" >/dev/null 2>&1; then ")
                         append("cp \"\$BUNDLED\" \"\$TMP_HTOP.new.\$\$\" && chmod 700 \"\$TMP_HTOP.new.\$\$\" && mv -f \"\$TMP_HTOP.new.\$\$\" \"\$TMP_HTOP\"; ")
                         append("fi; ")
                         append("if [ -x \"\$TMP_HTOP\" ]; then exec \"\$TMP_HTOP\"")
@@ -124,8 +124,7 @@ object HtopCommandBuilder {
         return buildString {
             append("export PATH=\"").append(EXTENDED_PATH).append(":\${PATH}\"; ")
             append("CMD=").append(quotedInner).append("; ")
-            append("if [ \"\$(id -u)\" = \"0\" ]; then eval \"\$CMD\"; ")
-            append("else ")
+            append("case \"\$(id -u 2>/dev/null)\" in 0|uid=0\\(*) eval \"\$CMD\";; *) ")
             append("SU=\$(command -v su 2>/dev/null); ")
             append("if [ -z \"\$SU\" ]; then ")
             append("for p in /product/bin/su /debug_ramdisk/su /system/bin/su /system/xbin/su /sbin/su /su/bin/su; do ")
@@ -133,13 +132,13 @@ object HtopCommandBuilder {
             append("done; ")
             append("fi; ")
             append("if [ -z \"\$SU\" ]; then echo \"Error: su binary not found on device.\" >&2; exit 126; fi; ")
-            append("if \"\$SU\" --help 2>&1 | grep -q -- \"-i\"; then ")
+            append("if \"\$SU\" --help 2>&1 | grep -q -- \"--interactive\"; then ")
             append("stty raw -echo 2>/dev/null || true; ")
             append("exec \"\$SU\" -i -c \"\$CMD\"; ")
             append("else ")
             append("exec \"\$SU\" -c \"\$CMD\"; ")
-            append("fi; ")
-            append("fi")
+            append("fi;; ")
+            append("esac")
         }
     }
 
