@@ -169,17 +169,17 @@ ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/28.2.13676358 \
 
 ## Build from Source
 
-Requirements: Android SDK (`compileSdk 36`, NDK `28.2.13676358`, CMake `3.22.1`), JDK 21, `adb`.
+Requirements: Android SDK (`compileSdk 36`, NDK `28.2.13676358`, CMake `3.22.1`), JDK 21, `adb`. Ensure `JAVA_HOME` points to your JDK 21 installation (or that JDK 21 is selected on `PATH`).
 
 Builds output `standard` and `legacy` flavor per-ABI split APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and combined `universal` APKs under `app/build/outputs/apk/<flavor>/<buildType>/`, plus `.apks` archives under `app/build/outputs/apks/<flavor>/<buildType>/` when signing is configured:
 
 ```bash
 git clone --recurse-submodules https://github.com/AndrewChqng/android-htop-gui.git
 cd android-htop-gui
-JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew testDebugUnitTest assembleStandardDebug
+./gradlew testDebugUnitTest assembleStandardDebug
 adb install -r app/build/outputs/apk/standard/debug/app-standard-arm64-v8a-debug.apk
 # Or build both standard (Android 7+) and legacy (Android 5+) APKs:
-JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew assembleDebug
+./gradlew assembleDebug
 ```
 
 ### Release Signing
@@ -187,7 +187,7 @@ JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew assembleDebug
 `standard` release builds use APK Signature Scheme v2/v3 (PKCS12, RSA 4096-bit) and `legacy` release builds add v1 JAR signing for Android 5.0–6.0 compatibility (`isMinifyEnabled = true`, `isShrinkResources = true`, no Google dependency metadata blobs). Copy [`keystore.properties.example`](keystore.properties.example) to a gitignored `keystore.properties` file or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, then run:
 
 ```bash
-JAVA_HOME=/home/roboy/.jdks/jdk-21 ./gradlew testDebugUnitTest assembleRelease
+./gradlew testDebugUnitTest assembleRelease
 ```
 
 ---
