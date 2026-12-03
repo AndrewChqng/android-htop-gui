@@ -36,6 +36,8 @@ jobs:
 
       - name: Check for upstream changes
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git -C third_party/android-htop fetch origin main
           git -C third_party/android-htop checkout origin/main
@@ -46,8 +48,11 @@ jobs:
 
           latest_htop="${{ inputs.htop_version }}"
           if [ -z "$latest_htop" ]; then
-            latest_htop="$(curl -fsSL https://api.github.com/repos/htop-dev/htop/releases/latest \
-              | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')"
+            latest_htop="$(gh api repos/htop-dev/htop/releases/latest --jq .tag_name)"
+            if [ -z "$latest_htop" ] || [ "$latest_htop" = "null" ]; then
+              echo "ERROR: GitHub returned no latest htop release tag; refusing to guess whether a rebuild is needed." >&2
+              exit 1
+            fi
           fi
 
           echo "old_sub=$old_sub new_sub=$new_sub"
