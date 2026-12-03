@@ -104,7 +104,7 @@ selected.
 | Backend | What it provides | Important behavior |
 | :--- | :--- | :--- |
 | **ROOT** | Runs the monitor through `su -i -c` or `su -c` | Requires a separately installed and authorized root solution. The elevated shell can view and may control all processes visible to that root implementation. |
-| **SHZ** | Runs the PTY inside a Shizuku `UserService` | Requires the Shizuku app and user approval. Depending on the setup, the service runs with Shizuku's shell UID and process visibility or as root. Shizuku is optional and never needed for **USER** mode. |
+| **SHZ** | Runs the PTY inside a Shizuku `UserService` | Requires the Shizuku app and user approval. Depending on the setup, the service runs with Shizuku's shell UID and process visibility or as root. |
 | **USER** | Runs the PTY with the app's normal Android UID | Uses only Android app sandbox permissions. Process and system information are limited by `/proc`, SELinux, and Android's process-visibility rules. |
 
 `ROOT` mode can expose process details and enable privileged actions such as
@@ -117,7 +117,7 @@ updates at runtime, and does not send process or terminal data to any service.
 Selecting root or Shizuku mode only changes where the local shell and bundled or
 system monitor binary run.
 
-Select both the **execution backend** (`ROOT` / `SHZ` / `USER`) and **monitor binary** (`HTOP` / `BND` / `TOP`) manually via the two leading pills at the far left of the extra-keys toolbar or from the session exit banner. Your choices persist across launches (no unexpected silent fallbacks).
+Select both the **execution backend** (`ROOT` / `SHZ` / `USER`) and **monitor binary** (`HTOP` / `BND` / `TOP`) manually via the two leading pills at the far left of the extra-keys toolbar or from the session exit banner.
 
 | Toolbar Pill | Options | Description |
 | :--- | :--- | :--- |
