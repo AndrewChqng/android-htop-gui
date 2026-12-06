@@ -201,18 +201,9 @@ Contributions are welcome. Bug reports, focused pull requests, terminal
 compatibility fixes, documentation improvements, and reproducible build fixes
 are all appreciated.
 
-Before opening a pull request:
-
-1. Describe the problem and the proposed change.
-2. Run `./gradlew testDebugUnitTest` and include a device/Android version for any
-   hardware or privilege-related change.
-3. Avoid adding tracking, advertising, network dependencies, or proprietary
-   build tools.
-4. Keep native binaries reproducible and document any new third-party
-   license or source dependency.
-
-For large changes, open an issue first so the implementation can be discussed
-before substantial work begins.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup, build and test instructions,
+and pull-request guidance. Please also review the [Code of Conduct](CODE_OF_CONDUCT.md)
+and [Security Policy](SECURITY.md).
 
 ---
 
