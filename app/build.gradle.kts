@@ -13,13 +13,13 @@ plugins {
 
 android {
     namespace = "com.andrewchqng.htop"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 10
         versionName = "1.5.2"
     }
@@ -147,6 +147,8 @@ val ensureBundledHtop = tasks.register<Exec>("ensureBundledHtop") {
     val forceFromSource = providers.gradleProperty("buildBundledHtopFromSource")
         .map { it.equals("true", ignoreCase = true) }
         .getOrElse(false)
+    inputs.file(versionsFile).optional()
+    outputs.files(requiredAbis.map { File(jniDir, "$it/libhtop_bundled.so") })
     if (System.getenv("API").isNullOrBlank()) {
         environment("API", targetApi)
     }
@@ -175,7 +177,7 @@ val releaseLegacySigning = android.signingConfigs.findByName("releaseLegacy")
 if (releaseLegacySigning != null) {
     androidComponents {
         onVariants(selector().withFlavor("distribution" to "legacy").withBuildType("release")) { variant ->
-            variant.signingConfig.setConfig(releaseLegacySigning)
+            variant.signingConfig.from(releaseLegacySigning)
         }
     }
 }
@@ -196,6 +198,9 @@ tasks.matching { it.name in flavorPreBundleNames }.configureEach {
 }
 
 val hasReleaseSigning = android.signingConfigs.findByName("release") != null
+val configuredAppId = android.defaultConfig.applicationId ?: "com.andrewchqng.htop"
+val packageDebugApks = tasks.register("packageDebugApks")
+val packageReleaseApks = tasks.register("packageReleaseApks")
 
 listOf("standard" to "Standard", "legacy" to "Legacy").forEach { (flavorLower, flavorCap) ->
     listOf("Debug" to "debug", "Release" to "release").forEach { (buildCap, buildLower) ->
@@ -221,14 +226,16 @@ listOf("standard" to "Standard", "legacy" to "Legacy").forEach { (flavorLower, f
                     val tocEntry = zipIn.getEntry("toc.pb")
                         ?: error("Missing toc.pb in ${inFile.absolutePath}")
                     val originalToc = zipIn.getInputStream(tocEntry).use { BuildApksResult.parseFrom(it) }
+                    require(originalToc.variantCount > 0) {
+                        "Expected at least one variant in ${inFile.absolutePath}"
+                    }
                     val primaryVariant = originalToc.getVariant(0)
-                    val appId = android.defaultConfig.applicationId ?: "com.andrewchqng.htop"
                     val pathRemap = LinkedHashMap<String, String>()
 
                     val remappedApkSets = primaryVariant.apkSetList.map { apkSet ->
                         val remappedDescriptions = apkSet.apkDescriptionList.map { desc ->
                             val newPath = if (desc.hasSplitApkMetadata() && desc.splitApkMetadata.isMasterSplit) {
-                                "splits/$appId-base.apk"
+                                "splits/$configuredAppId-base.apk"
                             } else {
                                 val splitId = desc.splitApkMetadata.splitId.ifEmpty {
                                     desc.path.substringAfterLast('/').removePrefix("base-")
@@ -291,8 +298,10 @@ listOf("standard" to "Standard", "legacy" to "Legacy").forEach { (flavorLower, f
             }
         }
         if (isSigningConfigured) {
-            tasks.matching { it.name == "assemble$variantCap" }.configureEach {
-                finalizedBy(packageApks)
+            if (buildLower == "debug") {
+                packageDebugApks.configure { dependsOn(packageApks) }
+            } else {
+                packageReleaseApks.configure { dependsOn(packageApks) }
             }
         }
     }
@@ -313,7 +322,7 @@ tasks.register("lintDebug") {
 }
 
 dependencies {
-    "standardImplementation"("androidx.core:core-ktx:1.18.0")
+    "standardImplementation"("androidx.core:core-ktx:1.19.1")
     "standardImplementation"("dev.rikka.shizuku:api:13.1.5")
     "standardImplementation"("dev.rikka.shizuku:provider:13.1.5")
     "legacyImplementation"("androidx.core:core-ktx:1.15.0")
