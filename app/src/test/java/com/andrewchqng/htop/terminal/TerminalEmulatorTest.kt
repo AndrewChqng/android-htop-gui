@@ -167,4 +167,29 @@ class TerminalEmulatorTest {
         feed(emu, "├─header\r\n\r\n1234 htop")
         assertEquals("├─header\n\n1234 htop", emu.buffer.snapshotText())
     }
+
+    @Test
+    fun testResizePreservesVisibleIntersectionAndClearsPendingWrap() {
+        val emu = TerminalEmulator(initialCols = 6, initialRows = 3)
+        feed(emu, "abcdef\r\nghijkl")
+        emu.resize(cols = 3, rows = 2)
+
+        assertEquals(3, emu.buffer.cols)
+        assertEquals(2, emu.buffer.rows)
+        assertEquals("abc", emu.buffer.rowText(0))
+        assertEquals("ghi", emu.buffer.rowText(1))
+
+        val wrapEmu = TerminalEmulator(initialCols = 3, initialRows = 2)
+        feed(wrapEmu, "abc")
+        assertTrue(wrapEmu.buffer.pendingWrap)
+        wrapEmu.resize(cols = 4, rows = 2)
+        assertFalse(wrapEmu.buffer.pendingWrap)
+    }
+
+    @Test
+    fun testMalformedUtf8RecoversAndContinuesPrinting() {
+        val emu = TerminalEmulator(initialCols = 8, initialRows = 2)
+        emu.process(byteArrayOf(0xF0.toByte(), '('.code.toByte(), 0x8C.toByte(), 'x'.code.toByte()))
+        assertEquals("(�x", emu.buffer.rowText(0))
+    }
 }

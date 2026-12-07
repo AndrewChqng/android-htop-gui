@@ -40,10 +40,9 @@ import androidx.core.view.isVisible
 import com.andrewchqng.htop.pty.BackendFlavor
 import com.andrewchqng.htop.pty.BackendSelector
 import com.andrewchqng.htop.pty.ExecutionBackend
-import com.andrewchqng.htop.pty.HtopCommandBuilder
 import com.andrewchqng.htop.pty.MonitorMode
-import com.andrewchqng.htop.pty.TerminalSession
-import com.andrewchqng.htop.terminal.TerminalEmulator
+import com.andrewchqng.htop.pty.SessionExitGuidance
+import com.andrewchqng.htop.pty.TerminalSessionController
 import com.andrewchqng.htop.ui.ExtraKeysBar
 import com.andrewchqng.htop.ui.InputEncoder
 import com.andrewchqng.htop.ui.TerminalView
@@ -59,8 +58,7 @@ class MainActivity : Activity() {
     private lateinit var terminalView: TerminalView
     private lateinit var extraKeysBar: ExtraKeysBar
 
-    private var emulator: TerminalEmulator? = null
-    private var session: TerminalSession? = null
+    private lateinit var sessionController: TerminalSessionController
     private var monitorMode = MonitorMode.HTOP
     private var activeBackend = ExecutionBackend.ROOT
     private var hasStartedOnce = false
@@ -243,6 +241,20 @@ class MainActivity : Activity() {
             onBanner = ::showExitBanner,
             onStartBackend = ::startSession,
         ).also { it.register() }
+        sessionController = TerminalSessionController(
+            sessionHost = flavorSessionHost,
+            filesDir = filesDir,
+            bundledHtopPath = ::resolveBundledHtopPath,
+            onEmulatorChanged = { terminalView.emulator = it },
+            onScreenUpdated = terminalView::notifyScreenUpdated,
+            onExit = { generation, mode, backend, code ->
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing && sessionController.isCurrent(generation)) {
+                        showExitBanner(sessionExitMessage(mode, backend, code))
+                    }
+                }
+            },
+        )
 
         wireCallbacks(prefs)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -258,18 +270,17 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        val active = session
-        if (active != null && active.isRunning()) {
-            active.setPaused(false)
+        if (sessionController.isRunning()) {
+            sessionController.setPaused(false)
             if (lastRows > 0 && lastCols > 0) {
-                active.resize(lastRows, lastCols, lastWidthPx, lastHeightPx)
+                sessionController.resize(lastRows, lastCols, lastWidthPx, lastHeightPx)
             }
         }
     }
 
     override fun onStop() {
         if (!isChangingConfigurations) {
-            session?.setPaused(true)
+            sessionController.setPaused(true)
         }
         super.onStop()
     }
@@ -322,7 +333,7 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (session?.isRunning() != true || exitBanner.isVisible) {
+        if (!sessionController.isRunning() || exitBanner.isVisible) {
             finish()
             return
         }
@@ -331,7 +342,7 @@ class MainActivity : Activity() {
             finish()
         } else {
             lastBackPressMs = now
-            session?.write(byteArrayOf(0x1B))
+            sessionController.write(byteArrayOf(0x1B))
             Toast.makeText(this, R.string.toast_press_back_to_exit, Toast.LENGTH_SHORT).show()
         }
     }
@@ -377,7 +388,7 @@ class MainActivity : Activity() {
 
     private fun wireCallbacks(prefs: android.content.SharedPreferences) {
         terminalView.onInputBytes = { bytes ->
-            session?.write(bytes)
+            sessionController.write(bytes)
         }
 
         terminalView.onFontSizeChanged = { newSize ->
@@ -393,16 +404,17 @@ class MainActivity : Activity() {
                 hasStartedOnce = true
                 startSession(activeBackend)
             } else {
-                session?.resize(rows, cols, widthPx, heightPx)
+                sessionController.resize(rows, cols, widthPx, heightPx)
             }
         }
 
         extraKeysBar.onKeyBytes = { bytes ->
-            session?.write(bytes)
+            sessionController.write(bytes)
         }
 
         extraKeysBar.onSpecialKeyCode = { keyCode ->
-            val appCursor = emulator?.let { synchronized(it.lock) { it.buffer.applicationCursorKeys } } ?: false
+            val appCursor = sessionController.emulator
+                ?.let { synchronized(it.lock) { it.buffer.applicationCursorKeys } } ?: false
             val ctrl = extraKeysBar.consumeCtrl()
             val bytes = InputEncoder.encodeKeyEvent(
                 keyCode = keyCode,
@@ -413,7 +425,7 @@ class MainActivity : Activity() {
                 appCursorKeys = appCursor,
             )
             if (bytes != null) {
-                session?.write(bytes)
+                sessionController.write(bytes)
             }
         }
 
@@ -606,7 +618,7 @@ class MainActivity : Activity() {
             ?.absolutePath
 
     private fun copySnapshotToClipboard() {
-        val snapshot = emulator?.let { emu ->
+        val snapshot = sessionController.emulator?.let { emu ->
             synchronized(emu.lock) { emu.buffer.snapshotText() }
         }.orEmpty()
         if (snapshot.isEmpty()) {
@@ -646,65 +658,31 @@ class MainActivity : Activity() {
     }
 
     private fun startSession(backend: ExecutionBackend) {
-        session?.close()
-        session = null
-        flavorSessionHost.onSessionReset()
         activeBackend = backend
         extraKeysBar.setBackend(backend)
         val activeMode = monitorMode
 
         val rows = lastRows.coerceAtLeast(1)
         val cols = lastCols.coerceAtLeast(1)
-
-        val newEmulator = TerminalEmulator(
-            initialCols = cols,
-            initialRows = rows,
-            onResponse = { reply -> session?.write(reply) },
-        )
-        emulator = newEmulator
-        terminalView.emulator = newEmulator
         exitBanner.visibility = View.GONE
-
-        val (configDir, homeDir) = BackendFlavor.configPaths(filesDir, backend)
-
-        val command = HtopCommandBuilder.buildCommand(
-            configDir = configDir,
-            homeDir = homeDir,
-            asRoot = (backend == ExecutionBackend.ROOT),
-            mode = activeMode,
-            bundledHtopPath = resolveBundledHtopPath(),
-        )
-        val envp = HtopCommandBuilder.buildEnvironment(homeDir = homeDir, configDir = configDir)
-
-        var createdSession: TerminalSession? = null
-        val onOutput: (ByteArray, Int) -> Unit = { buf, len ->
-            if (newEmulator.process(buf, len)) {
-                terminalView.notifyScreenUpdated()
+        when (
+            sessionController.start(
+                backend = backend,
+                mode = activeMode,
+                rows = rows,
+                cols = cols,
+                widthPx = lastWidthPx,
+                heightPx = lastHeightPx,
+            )
+        ) {
+            TerminalSessionController.StartResult.STARTED ->
+                if (isTvDevice) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            TerminalSessionController.StartResult.PTY_FAILED -> {
+                val backendName = BackendFlavor.displayName(this, backend)
+                appendTerminalNotice(getString(R.string.notice_pty_start_failed, backendName) + "\r\n")
+                showExitBanner(getString(R.string.banner_pty_start_failed, backendName))
             }
-        }
-        val onExit: (Int) -> Unit = { code ->
-            runOnUiThread {
-                if (!isDestroyed && !isFinishing && session === createdSession) {
-                    showExitBanner("${activeMode.label} (${backend.label}) exited ($code)")
-                }
-            }
-        }
-
-        val newSession = flavorSessionHost.createSession(
-            backend = backend,
-            modeLabel = activeMode.label,
-            command = command,
-            envp = envp,
-            onOutput = onOutput,
-            onExit = onExit,
-        ) ?: return
-        createdSession = newSession
-        session = newSession
-        if (!newSession.start(rows, cols, lastWidthPx, lastHeightPx)) {
-            appendTerminalNotice("Failed to open ${backend.label} PTY session.\r\n")
-            showExitBanner("Failed to start ${backend.label} PTY")
-        } else if (isTvDevice) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            TerminalSessionController.StartResult.HOST_UNAVAILABLE -> Unit
         }
         if (!exitBanner.isVisible) {
             syncDefaultFocus()
@@ -712,7 +690,7 @@ class MainActivity : Activity() {
     }
 
     private fun appendTerminalNotice(text: String) {
-        val emu = emulator ?: return
+        val emu = sessionController.emulator ?: return
         val bytes = text.toByteArray()
         emu.process(bytes, bytes.size)
         terminalView.notifyScreenUpdated()
@@ -734,6 +712,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun sessionExitMessage(
+        mode: MonitorMode,
+        backend: ExecutionBackend,
+        exitCode: Int,
+    ): String {
+        val base = getString(R.string.banner_session_exited, mode.label, backend.badge, exitCode)
+        val hint = when (SessionExitGuidance.classify(mode, backend, exitCode)) {
+            SessionExitGuidance.Kind.SYSTEM_HTOP_MISSING -> getString(R.string.hint_system_htop_missing)
+            SessionExitGuidance.Kind.BUNDLED_HTOP_FAILED -> getString(R.string.hint_bundled_htop_failed)
+            SessionExitGuidance.Kind.TOP_MISSING -> getString(R.string.hint_top_missing)
+            SessionExitGuidance.Kind.ROOT_LAUNCH_FAILED -> getString(R.string.hint_root_launch_failed)
+            null -> return base
+        }
+        return "$base\n$hint"
+    }
+
     override fun onDestroy() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             (backCallback as? OnBackInvokedCallback)?.let {
@@ -741,8 +735,7 @@ class MainActivity : Activity() {
             }
             backCallback = null
         }
-        session?.close()
-        session = null
+        sessionController.close()
         flavorSessionHost.destroy()
         super.onDestroy()
     }
