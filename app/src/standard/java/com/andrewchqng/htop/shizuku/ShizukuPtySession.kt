@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.pm.PackageInfoCompat
 import com.andrewchqng.htop.pty.PtyNative
 import com.andrewchqng.htop.pty.QueuedFdWriter
 import com.andrewchqng.htop.pty.TerminalSession
@@ -13,6 +16,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 class ShizukuPtySession(
     context: Context,
@@ -27,12 +33,18 @@ class ShizukuPtySession(
     private val exitReported = AtomicBoolean(false)
     private val sizeLock = Any()
     private val pauseLock = Object()
+    private val fdLock = ReentrantReadWriteLock()
+    private val fdUsers = AtomicInteger(1)
     private val stdinWriteFd = AtomicInteger(-1)
     private val stdoutReadFd = AtomicInteger(-1)
+    private val wakeFd = AtomicInteger(-1)
     private val localWriter = QueuedFdWriter("htop-shz-local-write")
 
     @Volatile
     private var paused = false
+
+    @Volatile
+    private var readerThread: Thread? = null
 
     private var latestRows = 24
     private var latestCols = 80
@@ -41,8 +53,18 @@ class ShizukuPtySession(
 
     private val aidlCallback = object : IShizukuPtyCallback.Stub() {
         override fun onExit(exitCode: Int) {
-            closeLocalFds()
-            reportExitOnce(exitCode)
+            ipcExecutor.execute {
+                val reader = readerThread
+                if (reader != null && reader.isAlive) {
+                    try {
+                        reader.join(150)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+                closeLocalFds()
+                reportExitOnce(exitCode)
+            }
         }
     }
 
@@ -54,6 +76,7 @@ class ShizukuPtySession(
             latestYPixel = ypixel.coerceAtLeast(0)
         }
         if (!ShizukuHelper.isRunning() || !PtyNative.ensureLoaded()) {
+            Log.w(TAG, "Cannot start Shizuku session: Shizuku running=${ShizukuHelper.isRunning()}")
             return false
         }
         startWithSharedConnection(appContext, this)
@@ -75,11 +98,15 @@ class ShizukuPtySession(
             yp = latestYPixel
         }
 
-        val stdinPipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: run {
+        val stdinPipe = runCatching { ParcelFileDescriptor.createPipe() }
+            .onFailure { Log.e(TAG, "Failed to create stdin pipe", it) }
+            .getOrNull() ?: run {
             reportExitOnce(-1)
             return
         }
-        val stdoutPipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: run {
+        val stdoutPipe = runCatching { ParcelFileDescriptor.createPipe() }
+            .onFailure { Log.e(TAG, "Failed to create stdout pipe", it) }
+            .getOrNull() ?: run {
             runCatching { stdinPipe[0].close() }
             runCatching { stdinPipe[1].close() }
             reportExitOnce(-1)
@@ -98,7 +125,8 @@ class ShizukuPtySession(
                 stdoutPipe[1],
                 aidlCallback,
             )
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "Shizuku service start() failed", t)
             false
         } finally {
             runCatching { stdinPipe[0].close() }
@@ -127,33 +155,46 @@ class ShizukuPtySession(
 
         stdinWriteFd.set(inFd)
         stdoutReadFd.set(outFd)
-        Thread({
-            val buffer = ByteArray(8192)
-            while (!closed.get()) {
-                synchronized(pauseLock) {
-                    while (paused && !closed.get() && stdoutReadFd.get() >= 0) {
-                        try {
-                            pauseLock.wait()
-                        } catch (_: InterruptedException) {
-                            break
+        wakeFd.set(PtyNative.createWakeFd().takeIf { it >= 0 } ?: -1)
+
+        if (paused) {
+            runCatching { svc.setPaused(true) }
+        }
+
+        fdUsers.incrementAndGet()
+        readerThread = Thread({
+            try {
+                val buffer = ByteArray(8192)
+                while (!closed.get()) {
+                    synchronized(pauseLock) {
+                        while (paused && !closed.get() && stdoutReadFd.get() >= 0) {
+                            try {
+                                pauseLock.wait()
+                            } catch (_: InterruptedException) {
+                                break
+                            }
                         }
                     }
+                    if (closed.get()) {
+                        break
+                    }
+                    val n = fdLock.read {
+                        val fd = stdoutReadFd.get()
+                        if (fd < 0 || closed.get()) {
+                            0
+                        } else {
+                            PtyNative.readFdInterruptible(fd, wakeFd.get(), buffer, 0, buffer.size)
+                        }
+                    }
+                    if (n > 0) {
+                        outputListener(buffer, n)
+                    } else {
+                        break
+                    }
                 }
-                if (closed.get()) {
-                    break
-                }
-                val fd = stdoutReadFd.get()
-                if (fd < 0) {
-                    break
-                }
-                val n = PtyNative.readFd(fd, buffer, 0, buffer.size)
-                if (n > 0) {
-                    outputListener(buffer, n)
-                } else {
-                    break
-                }
+            } finally {
+                releaseFdUser()
             }
-            closeAtomicFd(stdoutReadFd)
         }, "htop-shz-local-read").apply {
             isDaemon = true
             start()
@@ -162,7 +203,14 @@ class ShizukuPtySession(
 
     override fun write(bytes: ByteArray) {
         if (!closed.get()) {
-            localWriter.write(bytes, stdinWriteFd::get, closed::get)
+            localWriter.write(bytes) { copy ->
+                fdLock.read {
+                    val fd = stdinWriteFd.get()
+                    if (fd >= 0 && !closed.get()) {
+                        PtyNative.writeFd(fd, copy, 0, copy.size)
+                    }
+                }
+            }
         }
     }
 
@@ -225,9 +273,22 @@ class ShizukuPtySession(
             paused = false
             pauseLock.notifyAll()
         }
-        closeAtomicFd(stdinWriteFd)
-        closeAtomicFd(stdoutReadFd)
+        val wFd = wakeFd.get()
+        if (wFd >= 0) {
+            PtyNative.signalWakeFd(wFd)
+        }
         localWriter.shutdownNow()
+        releaseFdUser()
+    }
+
+    private fun releaseFdUser() {
+        if (fdUsers.decrementAndGet() == 0) {
+            fdLock.write {
+                closeAtomicFd(stdinWriteFd)
+                closeAtomicFd(stdoutReadFd)
+                closeAtomicFd(wakeFd)
+            }
+        }
     }
 
     private fun closeAtomicFd(slot: AtomicInteger) {
@@ -244,28 +305,27 @@ class ShizukuPtySession(
     }
 
     companion object {
+        private const val TAG = "ShizukuPtySession"
+        private const val BIND_TIMEOUT_MS = 5000L
+
         private val ipcExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "htop-shizuku-ipc").apply { isDaemon = true }
         }
 
-        @Volatile
         private var activeSession: ShizukuPtySession? = null
-
-        @Volatile
         private var sharedService: IShizukuPtyService? = null
-
-        @Volatile
         private var bindingInProgress = false
+        private var bindStartedMs = 0L
 
         @Volatile
         private var cachedArgs: Shizuku.UserServiceArgs? = null
 
         private val sharedConnection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                bindingInProgress = false
                 val svc = IShizukuPtyService.Stub.asInterface(binder)
-                sharedService = svc
                 ipcExecutor.execute {
+                    bindingInProgress = false
+                    sharedService = svc
                     val session = activeSession
                     if (session != null && !session.closed.get()) {
                         if (svc != null) {
@@ -278,9 +338,9 @@ class ShizukuPtySession(
             }
 
             override fun onServiceDisconnected(name: ComponentName) {
-                bindingInProgress = false
-                sharedService = null
                 ipcExecutor.execute {
+                    bindingInProgress = false
+                    sharedService = null
                     activeSession?.let { s ->
                         s.closeLocalFds()
                         s.reportExitOnce(-1)
@@ -291,13 +351,17 @@ class ShizukuPtySession(
 
         private fun getArgs(appContext: Context): Shizuku.UserServiceArgs {
             cachedArgs?.let { return it }
+            val serviceVersion = runCatching {
+                val pkgInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+                PackageInfoCompat.getLongVersionCode(pkgInfo).toInt()
+            }.getOrElse { 7 }
             return Shizuku.UserServiceArgs(
                 ComponentName(appContext, ShizukuPtyService::class.java),
             )
                 .daemon(false)
                 .processNameSuffix("htoppty")
                 .debuggable(false)
-                .version(6)
+                .version(serviceVersion)
                 .also { cachedArgs = it }
         }
 
@@ -311,11 +375,18 @@ class ShizukuPtySession(
                     return@execute
                 }
                 sharedService = null
+                val now = SystemClock.elapsedRealtime()
+                if (bindingInProgress && now - bindStartedMs > BIND_TIMEOUT_MS) {
+                    Log.w(TAG, "Previous Shizuku UserService bind timed out; retrying")
+                    bindingInProgress = false
+                }
                 if (!bindingInProgress) {
                     bindingInProgress = true
+                    bindStartedMs = now
                     try {
                         Shizuku.bindUserService(args, sharedConnection)
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Shizuku.bindUserService failed", t)
                         bindingInProgress = false
                         session.reportExitOnce(-1)
                     }

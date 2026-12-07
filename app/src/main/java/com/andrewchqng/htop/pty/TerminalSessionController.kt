@@ -23,6 +23,7 @@ class TerminalSessionController(
     @Volatile
     private var generation = 0
 
+    @Volatile
     var emulator: TerminalEmulator? = null
         private set
 
@@ -38,10 +39,16 @@ class TerminalSessionController(
         val currentGeneration = ++generation
         sessionHost.onSessionReset()
 
+        var createdSession: TerminalSession? = null
         val newEmulator = TerminalEmulator(
             initialCols = cols.coerceAtLeast(1),
             initialRows = rows.coerceAtLeast(1),
-            onResponse = ::write,
+            onResponse = { bytes ->
+                val session = createdSession
+                if (session != null && generation == currentGeneration && activeSession === session) {
+                    session.write(bytes)
+                }
+            },
         )
         emulator = newEmulator
         onEmulatorChanged(newEmulator)
@@ -56,15 +63,17 @@ class TerminalSessionController(
         )
         val envp = HtopCommandBuilder.buildEnvironment(homeDir = homeDir, configDir = configDir)
 
-        var createdSession: TerminalSession? = null
         val newSession = sessionHost.createSession(
             backend = backend,
             modeLabel = mode.label,
             command = command,
             envp = envp,
             onOutput = { bytes, length ->
-                if (newEmulator.process(bytes, length)) {
-                    onScreenUpdated()
+                val session = createdSession
+                if (session != null && generation == currentGeneration && activeSession === session) {
+                    if (newEmulator.process(bytes, length)) {
+                        onScreenUpdated()
+                    }
                 }
             },
             onExit = { code ->

@@ -1,36 +1,25 @@
 package com.andrewchqng.htop.shizuku
 
-import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import rikka.shizuku.Shizuku
 
 object ShizukuHelper {
 
-    private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
-
-    fun isInstalled(context: Context): Boolean = try {
-        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
-        true
-    } catch (_: Exception) {
-        false
-    }
+    private const val TAG = "ShizukuHelper"
 
     fun isRunning(): Boolean = try {
         Shizuku.getBinder() != null && Shizuku.pingBinder()
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        Log.w(TAG, "Shizuku binder check failed", t)
         false
     }
 
     fun isPermissionGranted(): Boolean = try {
         isRunning() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        Log.w(TAG, "Shizuku permission check failed", t)
         false
-    }
-
-    fun serverUid(): Int = try {
-        if (isRunning()) Shizuku.getUid() else -1
-    } catch (_: Throwable) {
-        -1
     }
 
     fun requestPermission(requestCode: Int): Boolean = try {
@@ -42,7 +31,8 @@ object ShizukuHelper {
             Shizuku.requestPermission(requestCode)
             true
         }
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        Log.w(TAG, "Shizuku requestPermission failed", t)
         false
     }
 }

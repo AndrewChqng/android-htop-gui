@@ -42,6 +42,9 @@ class TerminalSessionControllerTest {
         assertEquals(listOf(0), exits)
         oldSession.emitExit(127)
         assertEquals(listOf(0), exits)
+        oldSession.emitOutput("\u001B[6nlate")
+        assertTrue(newSession.writes.isEmpty())
+        assertEquals(1, redraws)
         assertFalse(controller.isRunning())
         assertTrue(host.resetCount >= 2)
     }

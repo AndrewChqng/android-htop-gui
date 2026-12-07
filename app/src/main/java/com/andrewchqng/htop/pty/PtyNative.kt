@@ -1,9 +1,17 @@
 package com.andrewchqng.htop.pty
 
 import android.annotation.SuppressLint
+import android.util.Log
 import java.io.File
 
 object PtyNative {
+    private const val TAG = "PtyNative"
+
+    const val SIGHUP = 1
+    const val SIGTERM = 15
+    const val SIGCONT = 18
+    const val SIGSTOP = 19
+
     @Volatile
     private var loaded = false
 
@@ -25,7 +33,8 @@ object PtyNative {
             System.loadLibrary("htoppty")
             loaded = true
             return true
-        } catch (_: UnsatisfiedLinkError) {
+        } catch (err: UnsatisfiedLinkError) {
+            logWarn("System.loadLibrary(htoppty) failed: ${err.message}")
             if (!nativeLibDir.isNullOrBlank()) {
                 val soFile = File(nativeLibDir, "libhtoppty.so")
                 if (soFile.exists()) {
@@ -33,13 +42,21 @@ object PtyNative {
                         System.load(soFile.absolutePath)
                         loaded = true
                         return true
-                    } catch (_: UnsatisfiedLinkError) {
-                        // Ignore
+                    } catch (fallbackErr: UnsatisfiedLinkError) {
+                        logWarn("System.load(${soFile.absolutePath}) failed: ${fallbackErr.message}")
                     }
                 }
             }
         }
         return false
+    }
+
+    private fun logWarn(message: String) {
+        try {
+            Log.w(TAG, message)
+        } catch (_: RuntimeException) {
+            // Ignored when running inside local JVM unit tests without Android Log stubs.
+        }
     }
 
     @JvmStatic
@@ -88,4 +105,22 @@ object PtyNative {
 
     @JvmStatic
     external fun closeFd(fd: Int)
+
+    @JvmStatic
+    external fun createWakeFd(): Int
+
+    @JvmStatic
+    external fun signalWakeFd(wakeFd: Int)
+
+    @JvmStatic
+    external fun readFdInterruptible(
+        fd: Int,
+        wakeFd: Int,
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int
+
+    @JvmStatic
+    external fun bridgeFdInterruptible(srcFd: Int, dstFd: Int, wakeFd: Int): Int
 }

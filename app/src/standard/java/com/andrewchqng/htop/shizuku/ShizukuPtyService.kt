@@ -3,13 +3,15 @@ package com.andrewchqng.htop.shizuku
 import android.content.Context
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import android.os.Process
 import android.os.RemoteException
 import android.util.Log
 import androidx.annotation.Keep
 import com.andrewchqng.htop.pty.PtyNative
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlin.system.exitProcess
 
 @Keep
@@ -20,13 +22,32 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         val pid: Int,
         stdinFd: Int,
         stdoutFd: Int,
+        wakeFd: Int,
     ) {
         val masterFd = AtomicInteger(masterFd)
         val stdinFd = AtomicInteger(stdinFd)
         val stdoutFd = AtomicInteger(stdoutFd)
+        val wakeFd = AtomicInteger(wakeFd)
         val closed = AtomicBoolean(false)
+        val fdUsers = AtomicInteger(1)
+        val fdLock = ReentrantReadWriteLock()
 
-        fun closeFd(slot: AtomicInteger) {
+        fun addFdUser() {
+            fdUsers.incrementAndGet()
+        }
+
+        fun releaseFdUser() {
+            if (fdUsers.decrementAndGet() == 0) {
+                fdLock.write {
+                    closeAtomicFd(masterFd)
+                    closeAtomicFd(stdinFd)
+                    closeAtomicFd(stdoutFd)
+                    closeAtomicFd(wakeFd)
+                }
+            }
+        }
+
+        private fun closeAtomicFd(slot: AtomicInteger) {
             val fd = slot.getAndSet(-1)
             if (fd >= 0) {
                 PtyNative.closeFd(fd)
@@ -37,14 +58,16 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
             if (!closed.compareAndSet(false, true)) {
                 return
             }
-            if (signalChild && pid > 0) {
-                PtyNative.sendSignal(pid, SIGHUP)
-                PtyNative.sendSignal(pid, SIGTERM)
-                PtyNative.sendSignal(pid, SIGCONT)
+            val wFd = wakeFd.get()
+            if (wFd >= 0) {
+                PtyNative.signalWakeFd(wFd)
             }
-            closeFd(masterFd)
-            closeFd(stdinFd)
-            closeFd(stdoutFd)
+            if (signalChild && pid > 0) {
+                PtyNative.sendSignal(pid, PtyNative.SIGHUP)
+                PtyNative.sendSignal(pid, PtyNative.SIGTERM)
+                PtyNative.sendSignal(pid, PtyNative.SIGCONT)
+            }
+            releaseFdUser()
         }
     }
 
@@ -119,33 +142,47 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         activeCallbackBinder = binder
         activeDeathRecipient = deathRecipient
 
+        val wakeFd = PtyNative.createWakeFd().takeIf { it >= 0 } ?: -1
         val handle = SessionHandle(
             masterFd = ids[0],
             pid = ids[1],
             stdinFd = inFd,
             stdoutFd = outFd,
+            wakeFd = wakeFd,
         )
         activeSession = handle
 
+        handle.addFdUser()
         val outBridge = Thread({
-            val mFd = handle.masterFd.get()
-            val oFd = handle.stdoutFd.get()
-            if (mFd >= 0 && oFd >= 0) {
-                PtyNative.bridgeFd(mFd, oFd)
+            try {
+                handle.fdLock.read {
+                    val mFd = handle.masterFd.get()
+                    val oFd = handle.stdoutFd.get()
+                    if (mFd >= 0 && oFd >= 0 && !handle.closed.get()) {
+                        PtyNative.bridgeFdInterruptible(mFd, oFd, handle.wakeFd.get())
+                    }
+                }
+            } finally {
+                handle.releaseFdUser()
             }
-            handle.closeFd(handle.stdoutFd)
         }, "htop-shz-out").apply {
             isDaemon = true
             start()
         }
 
+        handle.addFdUser()
         Thread({
-            val iFd = handle.stdinFd.get()
-            val mFd = handle.masterFd.get()
-            if (iFd >= 0 && mFd >= 0) {
-                PtyNative.bridgeFd(iFd, mFd)
+            try {
+                handle.fdLock.read {
+                    val iFd = handle.stdinFd.get()
+                    val mFd = handle.masterFd.get()
+                    if (iFd >= 0 && mFd >= 0 && !handle.closed.get()) {
+                        PtyNative.bridgeFdInterruptible(iFd, mFd, handle.wakeFd.get())
+                    }
+                }
+            } finally {
+                handle.releaseFdUser()
             }
-            handle.closeFd(handle.stdinFd)
         }, "htop-shz-in").apply {
             isDaemon = true
             start()
@@ -175,16 +212,22 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
     }
 
     override fun resize(rows: Int, cols: Int, xpixel: Int, ypixel: Int) {
-        val fd = activeSession?.masterFd?.get() ?: -1
-        if (fd >= 0 && rows > 0 && cols > 0) {
-            PtyNative.setWindowSize(fd, rows, cols, xpixel, ypixel)
+        val handle = activeSession ?: return
+        if (rows <= 0 || cols <= 0) {
+            return
+        }
+        handle.fdLock.read {
+            val fd = handle.masterFd.get()
+            if (fd >= 0 && !handle.closed.get()) {
+                PtyNative.setWindowSize(fd, rows, cols, xpixel, ypixel)
+            }
         }
     }
 
     override fun setPaused(paused: Boolean) {
         val pid = activeSession?.pid ?: -1
         if (pid > 0) {
-            PtyNative.sendSignal(pid, if (paused) SIGSTOP else SIGCONT)
+            PtyNative.sendSignal(pid, if (paused) PtyNative.SIGSTOP else PtyNative.SIGCONT)
         }
     }
 
@@ -202,8 +245,6 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         activeSession = null
     }
 
-    override fun getUid(): Int = Process.myUid()
-
     @Synchronized
     override fun destroy() {
         stopSession()
@@ -212,9 +253,5 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
 
     companion object {
         private const val TAG = "ShizukuPtyService"
-        private const val SIGHUP = 1
-        private const val SIGTERM = 15
-        private const val SIGCONT = 18
-        private const val SIGSTOP = 19
     }
 }

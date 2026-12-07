@@ -2,6 +2,9 @@ package com.andrewchqng.htop.pty
 
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 class PtySession(
     private val command: String,
@@ -10,18 +13,17 @@ class PtySession(
     private val onExit: (Int) -> Unit,
 ) : TerminalSession {
     private val masterFd = AtomicInteger(-1)
+    private val wakeFd = AtomicInteger(-1)
     private val childPid = AtomicInteger(-1)
     private val closed = AtomicBoolean(false)
     private val exitReported = AtomicBoolean(false)
-    private val fdLock = Any()
+    private val fdUsers = AtomicInteger(1)
+    private val fdLock = ReentrantReadWriteLock()
     private val pauseLock = Object()
     private val writer = QueuedFdWriter("htop-pty-write")
 
     @Volatile
     private var paused = false
-
-    @Volatile
-    private var readerThread: Thread? = null
 
     override fun start(rows: Int, cols: Int, xpixel: Int, ypixel: Int): Boolean {
         val ids = PtyNative.openPty(command, envp, rows, cols, xpixel, ypixel) ?: return false
@@ -35,40 +37,47 @@ class PtySession(
         val fd = ids[0]
         val pid = ids[1]
         masterFd.set(fd)
+        wakeFd.set(PtyNative.createWakeFd().takeIf { it >= 0 } ?: -1)
         childPid.set(pid)
 
+        fdUsers.incrementAndGet()
         val reader = Thread({
-            val buffer = ByteArray(8192)
-            while (!closed.get()) {
-                synchronized(pauseLock) {
-                    while (paused && !closed.get() && masterFd.get() >= 0) {
-                        try {
-                            pauseLock.wait()
-                        } catch (_: InterruptedException) {
-                            break
+            try {
+                val buffer = ByteArray(8192)
+                while (!closed.get()) {
+                    synchronized(pauseLock) {
+                        while (paused && !closed.get() && masterFd.get() >= 0) {
+                            try {
+                                pauseLock.wait()
+                            } catch (_: InterruptedException) {
+                                break
+                            }
                         }
                     }
+                    if (closed.get()) {
+                        break
+                    }
+                    val n = fdLock.read {
+                        val activeFd = masterFd.get()
+                        if (activeFd < 0 || closed.get()) {
+                            0
+                        } else {
+                            PtyNative.readFdInterruptible(activeFd, wakeFd.get(), buffer, 0, buffer.size)
+                        }
+                    }
+                    if (n > 0) {
+                        onOutput(buffer, n)
+                    } else {
+                        break
+                    }
                 }
-                if (closed.get()) {
-                    break
-                }
-                val activeFd = masterFd.get()
-                if (activeFd < 0) {
-                    break
-                }
-                val n = PtyNative.readFd(activeFd, buffer, 0, buffer.size)
-                if (n > 0) {
-                    onOutput(buffer, n)
-                } else {
-                    break
-                }
+            } finally {
+                releaseFdUser()
             }
-            closeMasterFd()
         }, "htop-pty-read").apply {
             isDaemon = true
             start()
         }
-        readerThread = reader
 
         Thread({
             val status = PtyNative.waitFor(pid)
@@ -81,7 +90,7 @@ class PtySession(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
-            closeMasterFd()
+            close()
             writer.shutdown()
             if (exitReported.compareAndSet(false, true)) {
                 onExit(status)
@@ -96,7 +105,14 @@ class PtySession(
 
     override fun write(bytes: ByteArray) {
         if (!closed.get()) {
-            writer.write(bytes, masterFd::get, closed::get)
+            writer.write(bytes) { copy ->
+                fdLock.read {
+                    val fd = masterFd.get()
+                    if (fd >= 0 && !closed.get()) {
+                        PtyNative.writeFd(fd, copy, 0, copy.size)
+                    }
+                }
+            }
         }
     }
 
@@ -104,9 +120,9 @@ class PtySession(
         if (closed.get() || rows <= 0 || cols <= 0) {
             return
         }
-        synchronized(fdLock) {
+        fdLock.read {
             val fd = masterFd.get()
-            if (fd >= 0) {
+            if (fd >= 0 && !closed.get()) {
                 PtyNative.setWindowSize(fd, rows, cols, xpixel, ypixel)
             }
         }
@@ -129,7 +145,7 @@ class PtySession(
         }
         val pid = childPid.get()
         if (pid > 0) {
-            PtyNative.sendSignal(pid, if (paused) SIGSTOP else SIGCONT)
+            PtyNative.sendSignal(pid, if (paused) PtyNative.SIGSTOP else PtyNative.SIGCONT)
         }
     }
 
@@ -143,29 +159,32 @@ class PtySession(
             paused = false
             pauseLock.notifyAll()
         }
+        val wFd = wakeFd.get()
+        if (wFd >= 0) {
+            PtyNative.signalWakeFd(wFd)
+        }
         val pid = childPid.get()
         if (pid > 0) {
-            PtyNative.sendSignal(pid, SIGHUP)
-            PtyNative.sendSignal(pid, SIGTERM)
-            PtyNative.sendSignal(pid, SIGCONT)
+            PtyNative.sendSignal(pid, PtyNative.SIGHUP)
+            PtyNative.sendSignal(pid, PtyNative.SIGTERM)
+            PtyNative.sendSignal(pid, PtyNative.SIGCONT)
         }
-        closeMasterFd()
         writer.shutdownNow()
+        releaseFdUser()
     }
 
-    private fun closeMasterFd() {
-        synchronized(fdLock) {
-            val fd = masterFd.getAndSet(-1)
-            if (fd >= 0) {
-                PtyNative.closeFd(fd)
+    private fun releaseFdUser() {
+        if (fdUsers.decrementAndGet() == 0) {
+            fdLock.write {
+                val fd = masterFd.getAndSet(-1)
+                if (fd >= 0) {
+                    PtyNative.closeFd(fd)
+                }
+                val wFd = wakeFd.getAndSet(-1)
+                if (wFd >= 0) {
+                    PtyNative.closeFd(wFd)
+                }
             }
         }
-    }
-
-    companion object {
-        private const val SIGHUP = 1
-        private const val SIGTERM = 15
-        private const val SIGCONT = 18
-        private const val SIGSTOP = 19
     }
 }

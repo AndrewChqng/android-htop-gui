@@ -9,17 +9,14 @@ internal class QueuedFdWriter(threadName: String) {
         Thread(runnable, threadName).apply { isDaemon = true }
     }
 
-    fun write(bytes: ByteArray, fd: () -> Int, isClosed: () -> Boolean) {
+    fun write(bytes: ByteArray, action: (ByteArray) -> Unit) {
         if (bytes.isEmpty() || executor.isShutdown) {
             return
         }
         val copy = bytes.copyOf()
         try {
             executor.execute {
-                val targetFd = fd()
-                if (targetFd >= 0 && !isClosed()) {
-                    PtyNative.writeFd(targetFd, copy, 0, copy.size)
-                }
+                action(copy)
             }
         } catch (_: RejectedExecutionException) {
             // The session may close between checking the executor and enqueuing the write.
