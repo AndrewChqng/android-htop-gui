@@ -29,7 +29,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
                 fg.copyInto(newFg, dstOff, srcOff, srcOff + copyCols)
                 bg.copyInto(newBg, dstOff, srcOff, srcOff + copyCols)
                 attrs.copyInto(newAttrs, dstOff, srcOff, srcOff + copyCols)
-                if (copyCols > 0 && newChars[dstOff + copyCols - 1] == WIDE_CONTINUATION) {
+                if (copyCols > 0 && copyCols < cols && chars[srcOff + copyCols] == WIDE_CONTINUATION) {
                     newChars[dstOff + copyCols - 1] = ' '.code
                 }
             }
@@ -395,6 +395,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         val n = count.coerceIn(1, cols - col)
         val rowOff = row * cols
         val moveCount = cols - col - n
+        val splitRightEdge = moveCount > 0 && active.chars[rowOff + col + moveCount] == WIDE_CONTINUATION
         if (moveCount > 0) {
             val srcStart = rowOff + col
             val dstStart = rowOff + col + n
@@ -404,9 +405,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             active.attrs.copyInto(active.attrs, dstStart, srcStart, srcStart + moveCount)
         }
         clearRange(row, col, col + n, fillBg)
-        if (cols > 0 && active.chars[rowOff + cols - 1] == WIDE_CONTINUATION && cols >= 2 &&
-            active.chars[rowOff + cols - 2] == WIDE_CONTINUATION
-        ) {
+        if (splitRightEdge) {
             active.chars[rowOff + cols - 1] = ' '.code
         }
     }

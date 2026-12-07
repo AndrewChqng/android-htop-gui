@@ -31,7 +31,6 @@ class TerminalView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     interface ModifierDelegate {
-        fun isCtrlActive(): Boolean
         fun consumeCtrl(): Boolean
     }
 
@@ -235,8 +234,11 @@ class TerminalView @JvmOverloads constructor(
             val buf = emu.buffer
             val bufCols = buf.cols
             val bufRows = buf.rows
-            if (bufCols <= 0 || bufRows <= 0 || bufCols * bufRows > snapChars.size) {
+            if (bufCols <= 0 || bufRows <= 0) {
                 return
+            }
+            if (bufCols * bufRows > snapChars.size) {
+                ensureSnapshotCapacity(bufCols, bufRows)
             }
             cols = bufCols
             rows = bufRows
@@ -502,19 +504,23 @@ class TerminalView @JvmOverloads constructor(
                     if (abs(accumDy) >= abs(accumDx) * 0.8f) {
                         while (accumDy <= -vStep) {
                             accumDy += vStep
+                            accumDx = 0f
                             sendWheelOrArrow(down = true, col = col, row = row)
                         }
                         while (accumDy >= vStep) {
                             accumDy -= vStep
+                            accumDx = 0f
                             sendWheelOrArrow(down = false, col = col, row = row)
                         }
                     } else {
                         while (accumDx <= -hStep) {
                             accumDx += hStep
+                            accumDy = 0f
                             sendArrowKey(KeyEvent.KEYCODE_DPAD_RIGHT)
                         }
                         while (accumDx >= hStep) {
                             accumDx -= hStep
+                            accumDy = 0f
                             sendArrowKey(KeyEvent.KEYCODE_DPAD_LEFT)
                         }
                     }

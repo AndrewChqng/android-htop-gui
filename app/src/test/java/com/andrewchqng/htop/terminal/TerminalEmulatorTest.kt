@@ -192,4 +192,38 @@ class TerminalEmulatorTest {
         emu.process(byteArrayOf(0xF0.toByte(), '('.code.toByte(), 0x8C.toByte(), 'x'.code.toByte()))
         assertEquals("(�x", emu.buffer.rowText(0))
     }
+
+    @Test
+    fun testWideCharResizeAndInsertCharsBoundaryCleanup() {
+        val emu = TerminalEmulator(initialCols = 6, initialRows = 2)
+        feed(emu, "ab漢字")
+        assertEquals("ab漢字", emu.buffer.rowText(0))
+        emu.resize(cols = 4, rows = 2)
+        assertEquals("ab漢", emu.buffer.rowText(0))
+        emu.resize(cols = 3, rows = 2)
+        assertEquals("ab", emu.buffer.rowText(0))
+
+        val insEmu = TerminalEmulator(initialCols = 5, initialRows = 1)
+        feed(insEmu, "ab漢d")
+        feed(insEmu, "\u001B[1;1H\u001B[2@")
+        assertEquals("  ab", insEmu.buffer.rowText(0))
+    }
+
+    @Test
+    fun testCsiIntermediatesIgnoredMouseDisableScopedAndCanAbortsStrings() {
+        val emu = TerminalEmulator(initialCols = 10, initialRows = 3)
+        feed(emu, "hello")
+        val colBefore = emu.buffer.cursorCol
+        feed(emu, "\u001B[1 @\u001B[1 A")
+        assertEquals("hello", emu.buffer.rowText(0))
+        assertEquals(colBefore, emu.buffer.cursorCol)
+
+        feed(emu, "\u001B[?1000h\u001B[?1002l")
+        assertEquals(1000, emu.buffer.mouseTrackingMode)
+        feed(emu, "\u001B[?1000l")
+        assertEquals(0, emu.buffer.mouseTrackingMode)
+
+        feed(emu, "\u001B]0;title\u0018A\u001BPdcs\u001AB")
+        assertEquals("helloAB", emu.buffer.rowText(0))
+    }
 }

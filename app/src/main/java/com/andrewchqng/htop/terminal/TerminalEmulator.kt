@@ -84,15 +84,14 @@ class TerminalEmulator(
         when (state) {
             State.OSC_STRING -> {
                 when (b) {
-                    0x07 -> state = State.GROUND
+                    0x07, 0x18, 0x1A, 0x9C -> state = State.GROUND
                     0x1B -> state = State.OSC_ESCAPE
-                    0x9C -> state = State.GROUND
                 }
                 return
             }
 
             State.OSC_ESCAPE -> {
-                if (b == '\\'.code || b == 0x07) {
+                if (b == '\\'.code || b == 0x07 || b == 0x18 || b == 0x1A) {
                     state = State.GROUND
                 } else {
                     state = State.ESCAPE
@@ -104,13 +103,13 @@ class TerminalEmulator(
             State.STRING_IGNORE -> {
                 when (b) {
                     0x1B -> state = State.STRING_ESCAPE
-                    0x9C -> state = State.GROUND
+                    0x18, 0x1A, 0x9C -> state = State.GROUND
                 }
                 return
             }
 
             State.STRING_ESCAPE -> {
-                if (b == '\\'.code) {
+                if (b == '\\'.code || b == 0x18 || b == 0x1A) {
                     state = State.GROUND
                 } else {
                     state = State.STRING_IGNORE
@@ -372,7 +371,7 @@ class TerminalEmulator(
             }
             return
         }
-        if (csiPrivatePrefix != 0) {
+        if (csiPrivatePrefix != 0 || csiIntermediate != 0) {
             return
         }
 
@@ -575,9 +574,14 @@ class TerminalEmulator(
                 7 -> buffer.autoWrap = enable
                 25 -> buffer.cursorVisible = enable
                 47 -> buffer.useAlternateScreen(enable, clearOnSwitch = enable, saveRestoreCursor = false)
-                1000 -> buffer.mouseTrackingMode = if (enable) 1000 else 0
-                1002 -> buffer.mouseTrackingMode = if (enable) 1002 else 0
-                1003 -> buffer.mouseTrackingMode = if (enable) 1003 else 0
+                1000, 1002, 1003 -> {
+                    val mode = csiParams[i]
+                    if (enable) {
+                        buffer.mouseTrackingMode = mode
+                    } else if (buffer.mouseTrackingMode == mode) {
+                        buffer.mouseTrackingMode = 0
+                    }
+                }
                 1006 -> buffer.sgrMouseMode = enable
                 1047 -> buffer.useAlternateScreen(enable, clearOnSwitch = enable, saveRestoreCursor = false)
                 1048 -> if (enable) buffer.saveCursor() else buffer.restoreCursor()
@@ -846,7 +850,9 @@ class TerminalEmulator(
                 cp in 0xFF01..0xFF60 ||
                 cp in 0xFFE0..0xFFE6 ||
                 cp in 0x1F300..0x1F64F ||
+                cp in 0x1F680..0x1F6FF ||
                 cp in 0x1F900..0x1F9FF ||
+                cp in 0x1FA70..0x1FAFF ||
                 cp in 0x20000..0x2FFFD ||
                 cp in 0x30000..0x3FFFD
             )
