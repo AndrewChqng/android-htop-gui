@@ -334,6 +334,10 @@ class ExtraKeysBar @JvmOverloads constructor(
         currentMode = mode
         bundledAvailable = bundledHtopAvailable
         modeButton.text = mode.badge
+        modeButton.contentDescription = context.getString(
+            R.string.cd_monitor_selected,
+            monitorDisplayName(mode),
+        )
         when (mode) {
             MonitorMode.HTOP -> applyBadgeStyle(modeButton, 0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
             MonitorMode.BUNDLED_HTOP -> applyBadgeStyle(modeButton, 0xFF132F23.toInt(), 0xFF3FB950.toInt(), 0xFF56D364.toInt())
@@ -344,6 +348,10 @@ class ExtraKeysBar @JvmOverloads constructor(
     fun setBackend(backend: ExecutionBackend) {
         currentBackend = backend
         backendButton.text = backend.badge
+        backendButton.contentDescription = context.getString(
+            R.string.cd_backend_selected,
+            backendDisplayName(backend),
+        )
         val (fill, stroke, text) = BackendFlavor.badgeColors(backend)
         applyBadgeStyle(backendButton, fill, stroke, text)
     }
@@ -376,7 +384,7 @@ class ExtraKeysBar @JvmOverloads constructor(
     }
 
     private fun showBackendMenu() {
-        val options = BackendFlavor.menuOptions()
+        val options = BackendFlavor.menuOptions(context)
         showOptionMenu(backendButton, options, currentBackend) { selected ->
             onSelectBackend?.invoke(selected)
         }
@@ -384,15 +392,24 @@ class ExtraKeysBar @JvmOverloads constructor(
 
     private fun showMonitorModeMenu() {
         val options = buildList {
-            add(MonitorMode.HTOP to "System htop")
+            add(MonitorMode.HTOP to context.getString(R.string.monitor_system_htop))
             if (bundledAvailable) {
-                add(MonitorMode.BUNDLED_HTOP to "Bundled htop (arter97)")
+                add(MonitorMode.BUNDLED_HTOP to context.getString(R.string.monitor_bundled_htop))
             }
-            add(MonitorMode.TOP to "System top")
+            add(MonitorMode.TOP to context.getString(R.string.monitor_system_top))
         }
         showOptionMenu(modeButton, options, currentMode) { selected ->
             onSelectMonitorMode?.invoke(selected)
         }
+    }
+
+    private fun backendDisplayName(backend: ExecutionBackend): String =
+        BackendFlavor.displayName(context, backend)
+
+    private fun monitorDisplayName(mode: MonitorMode): String = when (mode) {
+        MonitorMode.HTOP -> context.getString(R.string.monitor_system_htop)
+        MonitorMode.BUNDLED_HTOP -> context.getString(R.string.monitor_bundled_htop)
+        MonitorMode.TOP -> context.getString(R.string.monitor_system_top)
     }
 
     private fun showOverscanMenu() {

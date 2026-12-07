@@ -7,10 +7,15 @@ import java.io.File
 
 object BackendFlavor {
 
-    fun menuOptions(): List<Pair<ExecutionBackend, String>> = listOf(
-        ExecutionBackend.ROOT to "Root (su)",
-        ExecutionBackend.NON_ROOT to "Non-Root",
+    fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> = listOf(
+        ExecutionBackend.ROOT to context.getString(R.string.backend_root_option),
+        ExecutionBackend.NON_ROOT to context.getString(R.string.backend_user_option),
     )
+
+    fun displayName(context: android.content.Context, backend: ExecutionBackend): String = when (backend) {
+        ExecutionBackend.ROOT -> context.getString(R.string.backend_root_name)
+        ExecutionBackend.NON_ROOT -> context.getString(R.string.backend_user_name)
+    }
 
     fun badgeColors(backend: ExecutionBackend): Triple<Int, Int, Int> = when (backend) {
         ExecutionBackend.ROOT -> Triple(0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
@@ -37,12 +42,15 @@ object BackendFlavor {
         @Suppress("UNUSED_PARAMETER") onNotice: (String) -> Unit,
         @Suppress("UNUSED_PARAMETER") onBanner: (String) -> Unit,
         @Suppress("UNUSED_PARAMETER") onStartBackend: (ExecutionBackend) -> Unit,
-    ) {
+    ) : TerminalSessionHost {
         fun register() = Unit
 
-        fun onSessionReset() = Unit
+        override fun onSessionReset() = Unit
 
-        fun createSession(
+        override fun configPaths(filesDir: File, backend: ExecutionBackend): Pair<String, String> =
+            BackendFlavor.configPaths(filesDir, backend)
+
+        override fun createSession(
             @Suppress("UNUSED_PARAMETER") backend: ExecutionBackend,
             @Suppress("UNUSED_PARAMETER") modeLabel: String,
             command: String,

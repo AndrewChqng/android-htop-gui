@@ -1,7 +1,5 @@
 package com.andrewchqng.htop.pty
 
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -17,12 +15,10 @@ class PtySession(
     private val exitReported = AtomicBoolean(false)
     private val fdLock = Any()
     private val pauseLock = Object()
+    private val writer = QueuedFdWriter("htop-pty-write")
 
     @Volatile
     private var paused = false
-
-    @Volatile
-    private var writerExecutor: ExecutorService? = null
 
     @Volatile
     private var readerThread: Thread? = null
@@ -40,11 +36,6 @@ class PtySession(
         val pid = ids[1]
         masterFd.set(fd)
         childPid.set(pid)
-
-        val writer = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "htop-pty-write").apply { isDaemon = true }
-        }
-        writerExecutor = writer
 
         val reader = Thread({
             val buffer = ByteArray(8192)
@@ -104,23 +95,8 @@ class PtySession(
     }
 
     override fun write(bytes: ByteArray) {
-        if (closed.get() || bytes.isEmpty()) {
-            return
-        }
-        val executor = writerExecutor ?: return
-        if (executor.isShutdown) {
-            return
-        }
-        val copy = bytes.copyOf()
-        try {
-            executor.execute {
-                val fd = masterFd.get()
-                if (fd >= 0 && !closed.get()) {
-                    PtyNative.writeFd(fd, copy, 0, copy.size)
-                }
-            }
-        } catch (_: Exception) {
-            // Executor already shutting down during session teardown
+        if (!closed.get()) {
+            writer.write(bytes, masterFd::get, closed::get)
         }
     }
 
@@ -174,7 +150,7 @@ class PtySession(
             PtyNative.sendSignal(pid, SIGCONT)
         }
         closeMasterFd()
-        writerExecutor?.shutdownNow()
+        writer.shutdownNow()
     }
 
     private fun closeMasterFd() {

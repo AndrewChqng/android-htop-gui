@@ -8,8 +8,6 @@ import android.os.ParcelFileDescriptor
 import com.andrewchqng.htop.pty.PtyNative
 import com.andrewchqng.htop.pty.TerminalSession
 import rikka.shizuku.Shizuku
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -28,12 +26,10 @@ class ShizukuPtySession(
     private val pauseLock = Object()
     private val stdinWriteFd = AtomicInteger(-1)
     private val stdoutReadFd = AtomicInteger(-1)
+    private val localWriter = QueuedFdWriter("htop-shz-local-write")
 
     @Volatile
     private var paused = false
-
-    @Volatile
-    private var localWriter: ExecutorService? = null
 
     private var latestRows = 24
     private var latestCols = 80
@@ -128,10 +124,6 @@ class ShizukuPtySession(
 
         stdinWriteFd.set(inFd)
         stdoutReadFd.set(outFd)
-        localWriter = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "htop-shz-local-write").apply { isDaemon = true }
-        }
-
         Thread({
             val buffer = ByteArray(8192)
             while (!closed.get()) {
@@ -166,23 +158,8 @@ class ShizukuPtySession(
     }
 
     override fun write(bytes: ByteArray) {
-        if (closed.get() || bytes.isEmpty()) {
-            return
-        }
-        val writer = localWriter ?: return
-        if (writer.isShutdown) {
-            return
-        }
-        val copy = bytes.copyOf()
-        try {
-            writer.execute {
-                val fd = stdinWriteFd.get()
-                if (fd >= 0 && !closed.get()) {
-                    PtyNative.writeFd(fd, copy, 0, copy.size)
-                }
-            }
-        } catch (_: Exception) {
-            // Executor already shutting down
+        if (!closed.get()) {
+            localWriter.write(bytes, stdinWriteFd::get, closed::get)
         }
     }
 
@@ -247,7 +224,7 @@ class ShizukuPtySession(
         }
         closeAtomicFd(stdinWriteFd)
         closeAtomicFd(stdoutReadFd)
-        localWriter?.shutdownNow()
+        localWriter.shutdownNow()
     }
 
     private fun closeAtomicFd(slot: AtomicInteger) {

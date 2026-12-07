@@ -14,11 +14,17 @@ object BackendFlavor {
 
     private const val SHIZUKU_REQ_CODE = 4201
 
-    fun menuOptions(): List<Pair<ExecutionBackend, String>> = listOf(
-        ExecutionBackend.ROOT to "Root (su)",
-        ExecutionBackend.SHIZUKU to "Shizuku",
-        ExecutionBackend.NON_ROOT to "Non-Root",
+    fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> = listOf(
+        ExecutionBackend.ROOT to context.getString(R.string.backend_root_option),
+        ExecutionBackend.SHIZUKU to context.getString(R.string.backend_shizuku_option),
+        ExecutionBackend.NON_ROOT to context.getString(R.string.backend_user_option),
     )
+
+    fun displayName(context: android.content.Context, backend: ExecutionBackend): String = when (backend) {
+        ExecutionBackend.ROOT -> context.getString(R.string.backend_root_name)
+        ExecutionBackend.SHIZUKU -> context.getString(R.string.backend_shizuku_name)
+        ExecutionBackend.NON_ROOT -> context.getString(R.string.backend_user_name)
+    }
 
     fun badgeColors(backend: ExecutionBackend): Triple<Int, Int, Int> = when (backend) {
         ExecutionBackend.ROOT -> Triple(0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
@@ -55,7 +61,7 @@ object BackendFlavor {
         private val onNotice: (String) -> Unit,
         private val onBanner: (String) -> Unit,
         private val onStartBackend: (ExecutionBackend) -> Unit,
-    ) {
+    ) : TerminalSessionHost {
         private var pendingShizukuStart = false
 
         private val permissionListener =
@@ -67,8 +73,8 @@ object BackendFlavor {
                             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                                 onStartBackend(ExecutionBackend.SHIZUKU)
                             } else {
-                                onNotice("Shizuku permission denied.\r\n")
-                                onBanner("shizuku denied")
+                                onNotice(activity.getString(R.string.notice_shizuku_permission_denied) + "\r\n")
+                                onBanner(activity.getString(R.string.banner_shizuku_permission_denied))
                             }
                         }
                     }
@@ -86,11 +92,14 @@ object BackendFlavor {
             }
         }
 
-        fun onSessionReset() {
+        override fun onSessionReset() {
             pendingShizukuStart = false
         }
 
-        fun createSession(
+        override fun configPaths(filesDir: File, backend: ExecutionBackend): Pair<String, String> =
+            BackendFlavor.configPaths(filesDir, backend)
+
+        override fun createSession(
             backend: ExecutionBackend,
             modeLabel: String,
             command: String,
@@ -100,16 +109,16 @@ object BackendFlavor {
         ): TerminalSession? {
             if (backend == ExecutionBackend.SHIZUKU) {
                 if (!ShizukuHelper.isRunning()) {
-                    onNotice("Shizuku service is not running. Start Shizuku app first.\r\n")
-                    onBanner("$modeLabel (shizuku) unavailable")
+                    onNotice(activity.getString(R.string.notice_shizuku_not_running) + "\r\n")
+                    onBanner(activity.getString(R.string.banner_shizuku_permission_failed, modeLabel))
                     return null
                 }
                 if (!ShizukuHelper.isPermissionGranted()) {
                     pendingShizukuStart = true
-                    onNotice("Requesting Shizuku permission...\r\n")
+                    onNotice(activity.getString(R.string.notice_shizuku_permission_requesting) + "\r\n")
                     if (!ShizukuHelper.requestPermission(SHIZUKU_REQ_CODE)) {
                         pendingShizukuStart = false
-                        onBanner("$modeLabel (shizuku) permission failed")
+                        onBanner(activity.getString(R.string.banner_shizuku_permission_failed, modeLabel))
                     }
                     return null
                 }
