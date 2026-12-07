@@ -2,6 +2,7 @@ package com.andrewchqng.htop
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Dialog
 import android.app.UiModeManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,56 +10,51 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.Typeface
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.StateSet
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import com.andrewchqng.htop.pty.BackendFlavor
-import com.andrewchqng.htop.pty.BackendSelector
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.MonitorMode
 import com.andrewchqng.htop.pty.SessionExitGuidance
 import com.andrewchqng.htop.pty.TerminalSessionController
+import com.andrewchqng.htop.ui.ExitBannerView
 import com.andrewchqng.htop.ui.ExtraKeysBar
+import com.andrewchqng.htop.ui.FirstUseGuideDialog
+import com.andrewchqng.htop.ui.FirstUseGuidePolicy
 import com.andrewchqng.htop.ui.InputEncoder
 import com.andrewchqng.htop.ui.TerminalView
 import com.andrewchqng.htop.ui.TvMenuState
 import com.andrewchqng.htop.ui.TvOverscanPreset
+import com.andrewchqng.htop.ui.UiTheme
 import java.io.File
 
 class MainActivity : Activity() {
 
+    private lateinit var appPrefs: AppPreferences
     private lateinit var rootLayout: LinearLayout
-    private lateinit var exitBanner: LinearLayout
-    private lateinit var exitStatusText: TextView
+    private lateinit var exitBanner: ExitBannerView
     private lateinit var terminalView: TerminalView
     private lateinit var extraKeysBar: ExtraKeysBar
-
+    private lateinit var contentColumn: LinearLayout
+    private lateinit var barDivider: View
     private lateinit var sessionController: TerminalSessionController
+    private lateinit var flavorSessionHost: BackendFlavor.SessionHost
+
     private var monitorMode = MonitorMode.HTOP
     private var activeBackend = ExecutionBackend.ROOT
     private var hasStartedOnce = false
@@ -75,122 +71,46 @@ class MainActivity : Activity() {
     private var lastInsetTop = 0
     private var lastInsetRight = 0
     private var lastInsetBottom = 0
-    private lateinit var contentColumn: LinearLayout
-    private lateinit var barDivider: View
     private var tvBarToast: Toast? = null
-    private var bannerFirstButton: Button? = null
-    private var bannerBundledButton: Button? = null
-    private lateinit var flavorSessionHost: BackendFlavor.SessionHost
+    private var guideDialog: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
-        window.statusBarColor = 0xFF0D0F12.toInt()
+        window.statusBarColor = UiTheme.BG_DARK
         @Suppress("DEPRECATION")
-        window.navigationBarColor = 0xFF161B22.toInt()
+        window.navigationBarColor = UiTheme.BAR_BG
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
 
         isTvDevice = detectTelevision()
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        appPrefs = AppPreferences(this)
         val defaultFontSp = when {
             isTvDevice -> 14f
             resources.configuration.smallestScreenWidthDp >= 600 -> 12f
             else -> 10.5f
         }
-        val savedFontSp = prefs.getFloat(KEY_FONT_SP, defaultFontSp)
+        val savedFontSp = appPrefs.loadFontSizeSp(defaultFontSp)
         val bundledAvailable = resolveBundledHtopPath() != null
-        val savedMode = runCatching {
-            MonitorMode.valueOf(prefs.getString(KEY_MONITOR_MODE, MonitorMode.HTOP.name).orEmpty())
-        }.getOrDefault(MonitorMode.HTOP)
-        val requestedMode = parseRequestedMode(intent)
-        monitorMode = (requestedMode ?: savedMode).let { candidate ->
-            if (candidate == MonitorMode.BUNDLED_HTOP && !bundledAvailable) {
-                MonitorMode.HTOP
-            } else {
-                candidate
-            }
-        }
-        val savedBackend = runCatching {
-            ExecutionBackend.valueOf(prefs.getString(KEY_BACKEND, ExecutionBackend.ROOT.name).orEmpty())
-        }.getOrDefault(ExecutionBackend.ROOT)
-        activeBackend = BackendSelector.selectInitialBackend(
-            preferred = parseRequestedBackend(intent),
-            saved = savedBackend,
-        )
-        tvOverscanPreset = TvOverscanPreset.parseExtra(intent?.getStringExtra(EXTRA_OVERSCAN))
-            ?: TvOverscanPreset.fromName(prefs.getString(KEY_TV_OVERSCAN, null))
-        useVerticalBar = parseRequestedBarVertical(intent)
-            ?: prefs.getBoolean(KEY_BAR_VERTICAL, isTvDevice)
+        monitorMode = appPrefs.loadMonitorMode(intent, bundledAvailable)
+        activeBackend = appPrefs.loadBackend(intent)
+        tvOverscanPreset = appPrefs.loadOverscanPreset(intent)
+        useVerticalBar = appPrefs.loadBarVertical(intent, isTvDevice)
 
         rootLayout = LinearLayout(this).apply {
-            setBackgroundColor(0xFF0D0F12.toInt())
+            setBackgroundColor(UiTheme.BG_DARK)
         }
 
-        exitBanner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF21262D.toInt())
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            visibility = View.GONE
-        }
-
-        exitStatusText = TextView(this).apply {
-            setTextColor(0xFFE6EDF3.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.MONOSPACE
-            setPadding(0, 0, 0, dp(6))
-        }
-        exitBanner.addView(
-            exitStatusText,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-
-        val bannerActionsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val restartRootBtn = makeBannerButton(getString(R.string.btn_restart_root)) {
-            selectBackend(prefs, ExecutionBackend.ROOT)
-        }
-        bannerFirstButton = restartRootBtn
-        bannerActionsRow.addView(restartRootBtn)
-        BackendFlavor.addExtraBannerButtons(bannerActionsRow, ::makeBannerButton) { backend ->
-            selectBackend(prefs, backend)
-        }
-        bannerActionsRow.addView(makeBannerButton(getString(R.string.btn_run_non_root)) {
-            selectBackend(prefs, ExecutionBackend.NON_ROOT)
-        })
-        bannerActionsRow.addView(makeBannerButton(getString(R.string.btn_system_htop)) {
-            selectMonitorMode(prefs, MonitorMode.HTOP)
-        })
-        if (bundledAvailable) {
-            val bundledBtn = makeBannerButton(getString(R.string.btn_bundled_htop)) {
-                selectMonitorMode(prefs, MonitorMode.BUNDLED_HTOP)
-            }
-            bannerBundledButton = bundledBtn
-            bannerActionsRow.addView(bundledBtn)
-        }
-        bannerActionsRow.addView(makeBannerButton(getString(R.string.btn_use_top)) {
-            selectMonitorMode(prefs, MonitorMode.TOP)
-        })
-        bannerActionsRow.addView(makeBannerButton(getString(R.string.btn_close)) {
-            finish()
-        })
-        val bannerScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            addView(
-                bannerActionsRow,
-                ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-        }
-        exitBanner.addView(
-            bannerScroll,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        exitBanner = ExitBannerView(
+            context = this,
+            bundledAvailable = bundledAvailable,
+            onSelectBackend = ::selectBackend,
+            onSelectMode = ::selectMonitorMode,
+            onClose = ::finish,
         )
 
         terminalView = TerminalView(this).apply {
@@ -211,7 +131,7 @@ class MainActivity : Activity() {
         terminalView.modifierDelegate = extraKeysBar
 
         barDivider = View(this).apply {
-            setBackgroundColor(0xFF30363D.toInt())
+            setBackgroundColor(UiTheme.BORDER)
         }
         contentColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -256,7 +176,7 @@ class MainActivity : Activity() {
             },
         )
 
-        wireCallbacks(prefs)
+        wireCallbacks()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val cb = OnBackInvokedCallback { handleBackNavigation() }
             backCallback = cb
@@ -266,6 +186,17 @@ class MainActivity : Activity() {
             )
         }
         syncDefaultFocus()
+        if (FirstUseGuidePolicy.shouldShow(
+                alreadySeen = appPrefs.hasSeenFirstUseGuide(),
+                requestedExtra = appPrefs.parseRequestedGuide(intent),
+            )
+        ) {
+            rootLayout.post {
+                if (!isDestroyed && !isFinishing) {
+                    showFirstUseGuide()
+                }
+            }
+        }
     }
 
     override fun onStart() {
@@ -350,49 +281,42 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val requestedOverscan = TvOverscanPreset.parseExtra(intent.getStringExtra(EXTRA_OVERSCAN))
-        val requestedBarVertical = parseRequestedBarVertical(intent)
-        val requestedBackend = parseRequestedBackend(intent)
-        val requestedMode = parseRequestedMode(intent)
-        if (requestedOverscan != null) {
-            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            selectOverscanPreset(prefs, requestedOverscan)
+        appPrefs.parseRequestedOverscan(intent)?.let { selectOverscanPreset(it) }
+        appPrefs.parseRequestedBarVertical(intent)?.let { requestedVertical ->
+            appPrefs.saveBarVertical(requestedVertical)
+            applyBarLayout(vertical = requestedVertical, restoreBarFocus = extraKeysBar.hasFocus())
         }
-        if (requestedBarVertical != null) {
-            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            prefs.edit { putBoolean(KEY_BAR_VERTICAL, requestedBarVertical) }
-            applyBarLayout(vertical = requestedBarVertical, restoreBarFocus = extraKeysBar.hasFocus())
-        }
-        if ((requestedBackend != null || requestedMode != null) && hasStartedOnce) {
-            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            prefs.edit {
-                if (requestedMode != null) {
-                    val bundledPath = resolveBundledHtopPath()
-                    val effectiveMode = if (requestedMode == MonitorMode.BUNDLED_HTOP && bundledPath == null) {
-                        MonitorMode.HTOP
-                    } else {
-                        requestedMode
-                    }
-                    monitorMode = effectiveMode
-                    putString(KEY_MONITOR_MODE, effectiveMode.name)
-                    extraKeysBar.setMonitorMode(effectiveMode, bundledPath != null)
-                }
-                if (requestedBackend != null) {
-                    activeBackend = requestedBackend
-                    putString(KEY_BACKEND, requestedBackend.name)
-                }
+        val requestedBackend = appPrefs.parseRequestedBackend(intent)
+        val requestedMode = appPrefs.parseRequestedMode(intent)
+        if (requestedBackend != null || requestedMode != null) {
+            if (requestedMode != null) {
+                val bundledAvailable = resolveBundledHtopPath() != null
+                val effectiveMode = appPrefs.resolveMonitorMode(requestedMode, bundledAvailable)
+                monitorMode = effectiveMode
+                appPrefs.saveMonitorMode(effectiveMode)
+                extraKeysBar.setMonitorMode(effectiveMode, bundledAvailable)
             }
-            startSession(requestedBackend ?: activeBackend)
+            if (requestedBackend != null) {
+                activeBackend = requestedBackend
+                appPrefs.saveBackend(requestedBackend)
+                extraKeysBar.setBackend(requestedBackend)
+            }
+            if (hasStartedOnce) {
+                startSession(requestedBackend ?: activeBackend)
+            }
+        }
+        if (appPrefs.parseRequestedGuide(intent) == true) {
+            showFirstUseGuide()
         }
     }
 
-    private fun wireCallbacks(prefs: android.content.SharedPreferences) {
+    private fun wireCallbacks() {
         terminalView.onInputBytes = { bytes ->
             sessionController.write(bytes)
         }
 
         terminalView.onFontSizeChanged = { newSize ->
-            prefs.edit { putFloat(KEY_FONT_SP, newSize) }
+            appPrefs.saveFontSizeSp(newSize)
         }
 
         terminalView.onGridSizeChanged = { rows, cols, widthPx, heightPx ->
@@ -444,7 +368,7 @@ class MainActivity : Activity() {
         extraKeysBar.onZoomDelta = { delta ->
             val next = (terminalView.fontSizeSp + delta).coerceIn(7f, 28f)
             terminalView.fontSizeSp = next
-            prefs.edit { putFloat(KEY_FONT_SP, next) }
+            appPrefs.saveFontSizeSp(next)
         }
 
         extraKeysBar.onCopyRequested = {
@@ -455,28 +379,18 @@ class MainActivity : Activity() {
             startSession(activeBackend)
         }
 
-        extraKeysBar.onSelectMonitorMode = { selected ->
-            selectMonitorMode(prefs, selected)
-        }
-
-        extraKeysBar.onSelectBackend = { selected ->
-            selectBackend(prefs, selected)
-        }
-
-        extraKeysBar.onSelectOverscan = { selected ->
-            selectOverscanPreset(prefs, selected)
-        }
+        extraKeysBar.onSelectMonitorMode = ::selectMonitorMode
+        extraKeysBar.onSelectBackend = ::selectBackend
+        extraKeysBar.onSelectOverscan = ::selectOverscanPreset
 
         extraKeysBar.onToggleBarOrientation = {
             val nextVertical = !useVerticalBar
-            prefs.edit { putBoolean(KEY_BAR_VERTICAL, nextVertical) }
+            appPrefs.saveBarVertical(nextVertical)
             applyBarLayout(vertical = nextVertical, restoreBarFocus = extraKeysBar.hasFocus())
         }
 
         extraKeysBar.onBarFocusChanged = { focused ->
-            barDivider.setBackgroundColor(
-                if (focused) 0xFF58A6FF.toInt() else 0xFF30363D.toInt(),
-            )
+            barDivider.setBackgroundColor(if (focused) UiTheme.ACCENT_BLUE else UiTheme.BORDER)
         }
 
         terminalView.onToggleToolbarFocus = {
@@ -489,6 +403,10 @@ class MainActivity : Activity() {
 
         extraKeysBar.onMoveFocusUp = {
             focusTerminalOrBanner()
+        }
+
+        extraKeysBar.onHelpRequested = {
+            showFirstUseGuide()
         }
     }
 
@@ -552,7 +470,7 @@ class MainActivity : Activity() {
 
     private fun syncDefaultFocus() {
         if (exitBanner.isVisible) {
-            (bannerBundledButton ?: bannerFirstButton)?.requestFocus()
+            exitBanner.requestPreferredFocus(monitorMode)
         } else if (isTvDevice && extraKeysBar.isVisible) {
             if (!extraKeysBar.hasFocus()) {
                 extraKeysBar.focusFirstButton()
@@ -564,15 +482,14 @@ class MainActivity : Activity() {
 
     private fun focusTerminalOrBanner() {
         if (exitBanner.isVisible) {
-            (bannerBundledButton ?: bannerFirstButton)?.requestFocus()
+            exitBanner.requestPreferredFocus(monitorMode)
         } else {
             terminalView.requestFocus()
         }
     }
 
     private fun toggleTvMenuState() {
-        val next = TvMenuState.current(barVisible = extraKeysBar.isVisible).next()
-        when (next) {
+        when (TvMenuState.current(barVisible = extraKeysBar.isVisible).next()) {
             TvMenuState.BAR_SHOWN -> {
                 tvBarToast?.cancel()
                 extraKeysBar.isVisible = true
@@ -582,33 +499,13 @@ class MainActivity : Activity() {
             TvMenuState.BAR_HIDDEN -> {
                 extraKeysBar.isVisible = false
                 barDivider.isVisible = false
-                barDivider.setBackgroundColor(0xFF30363D.toInt())
+                barDivider.setBackgroundColor(UiTheme.BORDER)
                 focusTerminalOrBanner()
                 tvBarToast?.cancel()
                 tvBarToast = Toast.makeText(this, R.string.toast_tv_bar_hidden, Toast.LENGTH_SHORT).also {
                     it.show()
                 }
             }
-        }
-    }
-
-    private fun parseRequestedBarVertical(intent: Intent?): Boolean? {
-        return when (intent?.getStringExtra(EXTRA_BAR)?.lowercase()) {
-            "vertical", "left", "sidebar" -> true
-            "horizontal", "bottom" -> false
-            else -> null
-        }
-    }
-
-    private fun parseRequestedBackend(intent: Intent?): ExecutionBackend? =
-        BackendFlavor.parseBackendExtra(intent?.getStringExtra(EXTRA_BACKEND))
-
-    private fun parseRequestedMode(intent: Intent?): MonitorMode? {
-        return when (intent?.getStringExtra(EXTRA_MODE)?.lowercase()) {
-            "htop", "system" -> MonitorMode.HTOP
-            "bundled", "bundled_htop", "arter97" -> MonitorMode.BUNDLED_HTOP
-            "top" -> MonitorMode.TOP
-            else -> null
         }
     }
 
@@ -631,29 +528,25 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun selectOverscanPreset(prefs: android.content.SharedPreferences, preset: TvOverscanPreset) {
+    private fun selectOverscanPreset(preset: TvOverscanPreset) {
         tvOverscanPreset = preset
-        prefs.edit { putString(KEY_TV_OVERSCAN, preset.name) }
+        appPrefs.saveOverscanPreset(preset)
         extraKeysBar.setOverscanPreset(preset)
         applyRootPadding()
     }
 
-    private fun selectBackend(prefs: android.content.SharedPreferences, backend: ExecutionBackend) {
+    private fun selectBackend(backend: ExecutionBackend) {
         activeBackend = backend
-        prefs.edit { putString(KEY_BACKEND, backend.name) }
+        appPrefs.saveBackend(backend)
         startSession(backend)
     }
 
-    private fun selectMonitorMode(prefs: android.content.SharedPreferences, mode: MonitorMode) {
-        val bundledPath = resolveBundledHtopPath()
-        val effective = if (mode == MonitorMode.BUNDLED_HTOP && bundledPath == null) {
-            MonitorMode.HTOP
-        } else {
-            mode
-        }
+    private fun selectMonitorMode(mode: MonitorMode) {
+        val bundledAvailable = resolveBundledHtopPath() != null
+        val effective = appPrefs.resolveMonitorMode(mode, bundledAvailable)
         monitorMode = effective
-        prefs.edit { putString(KEY_MONITOR_MODE, effective.name) }
-        extraKeysBar.setMonitorMode(effective, bundledPath != null)
+        appPrefs.saveMonitorMode(effective)
+        extraKeysBar.setMonitorMode(effective, bundledAvailable)
         startSession(activeBackend)
     }
 
@@ -664,7 +557,7 @@ class MainActivity : Activity() {
 
         val rows = lastRows.coerceAtLeast(1)
         val cols = lastCols.coerceAtLeast(1)
-        exitBanner.visibility = View.GONE
+        exitBanner.hide()
         when (
             sessionController.start(
                 backend = backend,
@@ -700,16 +593,7 @@ class MainActivity : Activity() {
         if (isTvDevice) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        exitStatusText.text = status
-        exitBanner.visibility = View.VISIBLE
-        if (isTvDevice) {
-            val preferred = if (monitorMode == MonitorMode.HTOP && bannerBundledButton != null) {
-                bannerBundledButton
-            } else {
-                bannerFirstButton
-            }
-            preferred?.requestFocus()
-        }
+        exitBanner.show(status, monitorMode, requestTvFocus = isTvDevice)
     }
 
     private fun sessionExitMessage(
@@ -728,7 +612,23 @@ class MainActivity : Activity() {
         return "$base\n$hint"
     }
 
+    private fun showFirstUseGuide() {
+        if (guideDialog?.isShowing == true) {
+            return
+        }
+        guideDialog = FirstUseGuideDialog.show(this, isTvDevice) {
+            guideDialog = null
+            appPrefs.markFirstUseGuideSeen()
+            syncDefaultFocus()
+        }
+    }
+
     override fun onDestroy() {
+        guideDialog?.dismiss()
+        guideDialog = null
+        UiTheme.cancelHelpToast()
+        tvBarToast?.cancel()
+        tvBarToast = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             (backCallback as? OnBackInvokedCallback)?.let {
                 onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
@@ -740,60 +640,9 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun makeBannerButton(label: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            isAllCaps = false
-            isFocusable = true
-            isFocusableInTouchMode = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(0xFFFFFFFF.toInt())
-            background = createBannerButtonDrawable()
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(32),
-            ).apply {
-                marginEnd = dp(6)
-            }
-            setOnClickListener { onClick() }
-        }
-
-    private fun createBannerButtonDrawable(): Drawable {
-        val radius = dp(6).toFloat()
-        val focused = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(0xFF1F6FEB.toInt())
-            setStroke(dp(2).coerceAtLeast(2), 0xFF58A6FF.toInt())
-        }
-        val normal = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(0xFF30363D.toInt())
-        }
-        return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), focused)
-            addState(StateSet.WILD_CARD, normal)
-        }
-    }
-
-    private fun dp(value: Int): Int =
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
-            resources.displayMetrics,
-        ).toInt()
+    private fun dp(value: Int): Int = UiTheme.dp(this, value)
 
     companion object {
-        private const val PREFS_NAME = "htop_prefs"
-        private const val KEY_FONT_SP = "font_sp"
-        private const val KEY_MONITOR_MODE = "monitor_mode"
-        private const val KEY_BACKEND = "execution_backend"
-        private const val KEY_TV_OVERSCAN = "tv_overscan"
-        private const val KEY_BAR_VERTICAL = "bar_vertical"
-        private const val EXTRA_BACKEND = "backend"
-        private const val EXTRA_MODE = "mode"
-        private const val EXTRA_OVERSCAN = "overscan"
-        private const val EXTRA_BAR = "bar"
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"
         private const val BACK_EXIT_WINDOW_MS = 2000L
     }

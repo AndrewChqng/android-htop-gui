@@ -2,48 +2,45 @@ package com.andrewchqng.htop.pty
 
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.util.Log
 import android.widget.Button
 import android.widget.LinearLayout
 import com.andrewchqng.htop.R
 import com.andrewchqng.htop.shizuku.ShizukuHelper
 import com.andrewchqng.htop.shizuku.ShizukuPtySession
+import com.andrewchqng.htop.ui.UiTheme
 import rikka.shizuku.Shizuku
 import java.io.File
 
 object BackendFlavor {
 
+    private const val TAG = "BackendFlavor"
     private const val SHIZUKU_REQ_CODE = 4201
 
     fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> = listOf(
-        ExecutionBackend.ROOT to context.getString(R.string.backend_root_option),
+        BackendFlavorCommon.rootOption(context),
         ExecutionBackend.SHIZUKU to context.getString(R.string.backend_shizuku_option),
-        ExecutionBackend.NON_ROOT to context.getString(R.string.backend_user_option),
+        BackendFlavorCommon.userOption(context),
     )
 
-    fun displayName(context: android.content.Context, backend: ExecutionBackend): String = when (backend) {
-        ExecutionBackend.ROOT -> context.getString(R.string.backend_root_name)
-        ExecutionBackend.SHIZUKU -> context.getString(R.string.backend_shizuku_name)
-        ExecutionBackend.NON_ROOT -> context.getString(R.string.backend_user_name)
-    }
+    fun displayName(context: android.content.Context, backend: ExecutionBackend): String =
+        BackendFlavorCommon.commonDisplayName(context, backend)
+            ?: context.getString(R.string.backend_shizuku_name)
 
-    fun badgeColors(backend: ExecutionBackend): Triple<Int, Int, Int> = when (backend) {
-        ExecutionBackend.ROOT -> Triple(0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
-        ExecutionBackend.SHIZUKU -> Triple(0xFF132F38.toInt(), 0xFF22D3EE.toInt(), 0xFF67E8F9.toInt())
-        ExecutionBackend.NON_ROOT -> Triple(0xFF2B2313.toInt(), 0xFFD29922.toInt(), 0xFFFACC15.toInt())
-    }
+    fun badgeColors(backend: ExecutionBackend): Triple<Int, Int, Int> =
+        BackendFlavorCommon.commonBadgeColors(backend)
+            ?: Triple(UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE, UiTheme.CYAN_TEXT)
 
     fun parseBackendExtra(raw: String?): ExecutionBackend? = when (raw?.lowercase()) {
-        "root" -> ExecutionBackend.ROOT
         "shizuku", "shz" -> ExecutionBackend.SHIZUKU
-        "non_root", "non-root", "user" -> ExecutionBackend.NON_ROOT
-        else -> null
+        else -> BackendFlavorCommon.parseCommonBackendExtra(raw)
     }
 
     fun configPaths(filesDir: File, backend: ExecutionBackend): Pair<String, String> =
         if (backend == ExecutionBackend.SHIZUKU) {
-            "/data/local/tmp/.android-htop-config" to "/data/local/tmp"
+            "/data/local/tmp/.android-htop-shizuku-config" to "/data/local/tmp"
         } else {
-            File(filesDir, "config").apply { mkdirs() }.absolutePath to filesDir.absolutePath
+            BackendFlavorCommon.appConfigPaths(filesDir)
         }
 
     fun addExtraBannerButtons(
@@ -51,9 +48,11 @@ object BackendFlavor {
         makeButton: (String, () -> Unit) -> Button,
         onSelect: (ExecutionBackend) -> Unit,
     ) {
-        row.addView(makeButton(row.context.getString(R.string.btn_use_shizuku)) {
+        val btn = makeButton(row.context.getString(R.string.btn_use_shizuku)) {
             onSelect(ExecutionBackend.SHIZUKU)
-        })
+        }
+        UiTheme.attachHelpLabel(btn, row.context.getString(R.string.help_banner_use_shizuku))
+        row.addView(btn)
     }
 
     class SessionHost(
@@ -81,14 +80,11 @@ object BackendFlavor {
                 }
             }
 
-        private val binderListener = Shizuku.OnBinderReceivedListener {
-            // Binder became available while activity is alive
-        }
-
         fun register() {
             runCatching {
                 Shizuku.addRequestPermissionResultListener(permissionListener)
-                Shizuku.addBinderReceivedListener(binderListener)
+            }.onFailure {
+                Log.w(TAG, "Failed to register Shizuku permission listener", it)
             }
         }
 
@@ -141,7 +137,8 @@ object BackendFlavor {
         fun destroy() {
             runCatching {
                 Shizuku.removeRequestPermissionResultListener(permissionListener)
-                Shizuku.removeBinderReceivedListener(binderListener)
+            }.onFailure {
+                Log.w(TAG, "Failed to unregister Shizuku permission listener", it)
             }
             ShizukuPtySession.release(activity)
         }

@@ -24,10 +24,4 @@ class BackendSelectorTest {
             BackendSelector.selectInitialBackend(preferred = ExecutionBackend.ROOT, saved = ExecutionBackend.NON_ROOT),
         )
     }
-
-    @Test
-    fun testNextBackendCycling() {
-        assertEquals(ExecutionBackend.NON_ROOT, BackendSelector.nextBackend(ExecutionBackend.ROOT))
-        assertEquals(ExecutionBackend.ROOT, BackendSelector.nextBackend(ExecutionBackend.NON_ROOT))
-    }
 }

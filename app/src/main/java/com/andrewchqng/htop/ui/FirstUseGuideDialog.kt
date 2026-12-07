@@ -1,0 +1,134 @@
+package com.andrewchqng.htop.ui
+
+import android.app.Activity
+import android.app.Dialog
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.andrewchqng.htop.R
+
+object FirstUseGuidePolicy {
+    fun shouldShow(alreadySeen: Boolean, requestedExtra: Boolean?): Boolean =
+        requestedExtra ?: !alreadySeen
+}
+
+object FirstUseGuideDialog {
+
+    fun show(activity: Activity, isTvDevice: Boolean, onDismiss: () -> Unit): Dialog {
+        val dialog = Dialog(activity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setCanceledOnTouchOutside(true)
+
+        val pad = UiTheme.dp(activity, 18)
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                cornerRadius = UiTheme.dp(activity, 12).toFloat()
+                setColor(UiTheme.BAR_BG)
+                setStroke(UiTheme.dp(activity, 1).coerceAtLeast(1), UiTheme.BORDER)
+            }
+        }
+
+        val titleView = TextView(activity).apply {
+            setText(R.string.guide_title)
+            setTextColor(UiTheme.TEXT_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTvDevice) 18f else 16f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, 0, 0, UiTheme.dp(activity, 10))
+        }
+        card.addView(titleView)
+
+        val bodyContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        fun addSection(headingRes: Int, bodyRes: Int, highlight: Boolean = false) {
+            bodyContainer.addView(
+                TextView(activity).apply {
+                    setText(headingRes)
+                    setTextColor(if (highlight) UiTheme.CYAN_TEXT else UiTheme.ACCENT_BLUE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTvDevice) 13.5f else 12.5f)
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    setPadding(0, UiTheme.dp(activity, 8), 0, UiTheme.dp(activity, 3))
+                },
+            )
+            bodyContainer.addView(
+                TextView(activity).apply {
+                    setText(bodyRes)
+                    setTextColor(UiTheme.TEXT_PRIMARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTvDevice) 13f else 12f)
+                    typeface = Typeface.MONOSPACE
+                    setLineSpacing(0f, 1.2f)
+                },
+            )
+        }
+
+        addSection(R.string.guide_section_backends, R.string.guide_backends_body)
+        addSection(R.string.guide_section_monitors, R.string.guide_monitors_body)
+        addSection(R.string.guide_section_controls, R.string.guide_controls_body)
+        addSection(R.string.guide_section_tv, R.string.guide_tv_body, highlight = isTvDevice)
+
+        val scrollView = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = true
+            addView(
+                bodyContainer,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        card.addView(
+            scrollView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+
+        val gotItBtn = Button(activity).apply {
+            setText(R.string.guide_btn_got_it)
+            isAllCaps = false
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setTextColor(UiTheme.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            background = UiTheme.createBannerButtonDrawable(activity)
+            setPadding(UiTheme.dp(activity, 20), UiTheme.dp(activity, 6), UiTheme.dp(activity, 20), UiTheme.dp(activity, 6))
+            setOnClickListener { dialog.dismiss() }
+        }
+        val btnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, UiTheme.dp(activity, 12), 0, 0)
+            addView(
+                gotItBtn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiTheme.dp(activity, 36)),
+            )
+        }
+        card.addView(btnRow)
+
+        dialog.setContentView(card)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            val widthPx = (activity.resources.displayMetrics.widthPixels * if (isTvDevice) 0.72f else 0.90f).toInt()
+            val maxHeightPx = (activity.resources.displayMetrics.heightPixels * 0.85f).toInt()
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            decorView.post {
+                if (decorView.height > maxHeightPx) {
+                    setLayout(widthPx, maxHeightPx)
+                }
+            }
+        }
+        dialog.setOnDismissListener { onDismiss() }
+        dialog.show()
+        gotItBtn.requestFocus()
+        return dialog
+    }
+}

@@ -9,28 +9,23 @@ import java.io.File
 object BackendFlavor {
 
     fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> = listOf(
-        ExecutionBackend.ROOT to context.getString(R.string.backend_root_option),
-        ExecutionBackend.NON_ROOT to context.getString(R.string.backend_user_option),
+        BackendFlavorCommon.rootOption(context),
+        BackendFlavorCommon.userOption(context),
     )
 
-    fun displayName(context: android.content.Context, backend: ExecutionBackend): String = when (backend) {
-        ExecutionBackend.ROOT -> context.getString(R.string.backend_root_name)
-        ExecutionBackend.NON_ROOT -> context.getString(R.string.backend_user_name)
-    }
+    fun displayName(context: android.content.Context, backend: ExecutionBackend): String =
+        BackendFlavorCommon.commonDisplayName(context, backend)
+            ?: context.getString(R.string.backend_user_name)
 
-    fun badgeColors(backend: ExecutionBackend): Triple<Int, Int, Int> = when (backend) {
-        ExecutionBackend.ROOT -> Triple(0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
-        ExecutionBackend.NON_ROOT -> Triple(0xFF2B2313.toInt(), 0xFFD29922.toInt(), 0xFFFACC15.toInt())
-    }
+    fun badgeColors(backend: ExecutionBackend): Triple<Int, Int, Int> =
+        BackendFlavorCommon.commonBadgeColors(backend)
+            ?: Triple(0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
 
-    fun parseBackendExtra(raw: String?): ExecutionBackend? = when (raw?.lowercase()) {
-        "root" -> ExecutionBackend.ROOT
-        "non_root", "non-root", "user" -> ExecutionBackend.NON_ROOT
-        else -> null
-    }
+    fun parseBackendExtra(raw: String?): ExecutionBackend? =
+        BackendFlavorCommon.parseCommonBackendExtra(raw)
 
     fun configPaths(filesDir: File, @Suppress("UNUSED_PARAMETER") backend: ExecutionBackend): Pair<String, String> =
-        File(filesDir, "config").apply { mkdirs() }.absolutePath to filesDir.absolutePath
+        BackendFlavorCommon.appConfigPaths(filesDir)
 
     fun addExtraBannerButtons(
         @Suppress("UNUSED_PARAMETER") row: LinearLayout,

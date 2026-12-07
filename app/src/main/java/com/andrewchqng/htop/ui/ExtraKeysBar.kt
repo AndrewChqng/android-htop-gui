@@ -2,11 +2,7 @@ package com.andrewchqng.htop.ui
 
 import android.content.Context
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.util.AttributeSet
-import android.util.StateSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -20,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.annotation.StringRes
 import androidx.core.view.isEmpty
 import com.andrewchqng.htop.R
 import com.andrewchqng.htop.pty.BackendFlavor
@@ -55,6 +52,7 @@ class ExtraKeysBar @JvmOverloads constructor(
     var onToggleBarOrientation: (() -> Unit)? = null
     var onMoveFocusUp: (() -> Unit)? = null
     var onBarFocusChanged: ((Boolean) -> Unit)? = null
+    var onHelpRequested: (() -> Unit)? = null
 
     private var ctrlSticky = false
     private var currentMode = MonitorMode.HTOP
@@ -70,11 +68,12 @@ class ExtraKeysBar @JvmOverloads constructor(
     private var pendingRow: LinearLayout? = null
     private var verticalScrollView: ScrollView? = null
     private var horizontalScrollView: HorizontalScrollView? = null
+    private val activeRepeaters = mutableListOf<Pair<View, Runnable>>()
 
     private val container: LinearLayout = LinearLayout(context)
 
     init {
-        setBackgroundColor(0xFF161B22.toInt())
+        setBackgroundColor(UiTheme.BAR_BG)
         rebuildLayout()
     }
 
@@ -91,7 +90,28 @@ class ExtraKeysBar @JvmOverloads constructor(
         updateBarFocusState()
     }
 
+    private fun cancelActiveRepeaters() {
+        for ((view, runnable) in activeRepeaters) {
+            view.isPressed = false
+            view.removeCallbacks(runnable)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelActiveRepeaters()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) {
+            cancelActiveRepeaters()
+        }
+    }
+
     private fun rebuildLayout() {
+        cancelActiveRepeaters()
+        activeRepeaters.clear()
         pendingRow = null
         overscanButton = null
         orientationButton = null
@@ -116,7 +136,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         if (showTvMenuHint) {
             val hint = TextView(context).apply {
                 setText(R.string.tv_hint_menu_to_hide)
-                setTextColor(0xFF67E8F9.toInt())
+                setTextColor(UiTheme.CYAN_TEXT)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 gravity = Gravity.CENTER
@@ -127,7 +147,7 @@ class ExtraKeysBar @JvmOverloads constructor(
                 }
                 isFocusable = false
                 isFocusableInTouchMode = false
-                background = createStaticPillDrawable(0xFF132F38.toInt(), 0xFF22D3EE.toInt())
+                background = UiTheme.createStaticPillDrawable(context, UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE)
             }
             val hintLp = if (verticalSidebar) {
                 LayoutParams(
@@ -224,8 +244,6 @@ class ExtraKeysBar @JvmOverloads constructor(
         return super.dispatchKeyEvent(event)
     }
 
-    override fun isCtrlActive(): Boolean = ctrlSticky
-
     override fun consumeCtrl(): Boolean {
         if (!ctrlSticky) {
             return false
@@ -235,123 +253,157 @@ class ExtraKeysBar @JvmOverloads constructor(
         return true
     }
 
+    private sealed class KeySpec {
+        class Action(
+            val label: String,
+            @param:StringRes val helpTextRes: Int,
+            val fullWidth: Boolean = false,
+            val assign: ((TextView) -> Unit)? = null,
+            val onClick: () -> Unit,
+        ) : KeySpec()
+
+        class Bytes(
+            val label: String,
+            @param:StringRes val helpTextRes: Int,
+            val bytes: ByteArray,
+        ) : KeySpec()
+
+        class Key(
+            val label: String,
+            @param:StringRes val helpTextRes: Int,
+            val keyCode: Int,
+            val repeatable: Boolean = false,
+        ) : KeySpec()
+    }
+
     private fun buildButtons() {
         backendButton = addActionButton(ExecutionBackend.ROOT.badge) { showBackendMenu() }
         modeButton = addActionButton(MonitorMode.HTOP.badge) { showMonitorModeMenu() }
 
-        if (verticalSidebar) {
-            addActionButton("KB", fullWidth = true) { onToggleKeyboard?.invoke() }
-            addBytesButton("ESC", byteArrayOf(0x1B))
-            addBytesButton("TAB", byteArrayOf('\t'.code.toByte()))
-            ctrlButton = addActionButton("CTRL") {
-                ctrlSticky = !ctrlSticky
-                updateCtrlStyle()
+        val specs = buildKeySpecs()
+        for (spec in specs) {
+            when (spec) {
+                is KeySpec.Action -> {
+                    val btn = addActionButton(spec.label, fullWidth = spec.fullWidth, onClick = spec.onClick)
+                    UiTheme.attachHelpLabel(btn, context.getString(spec.helpTextRes))
+                    spec.assign?.invoke(btn)
+                }
+                is KeySpec.Bytes -> {
+                    val btn = addBytesButton(spec.label, spec.bytes)
+                    UiTheme.attachHelpLabel(btn, context.getString(spec.helpTextRes))
+                }
+                is KeySpec.Key -> {
+                    val btn = if (spec.repeatable) {
+                        addRepeatableKeyButton(spec.label, spec.keyCode)
+                    } else {
+                        addKeyCodeButton(spec.label, spec.keyCode)
+                    }
+                    UiTheme.attachHelpLabel(
+                        btn,
+                        context.getString(spec.helpTextRes),
+                        allowLongPress = !spec.repeatable,
+                    )
+                }
             }
-            addBytesButton("SPC", " ".toByteArray())
-            updateCtrlStyle()
-
-            addRepeatableKeyButton("←", KeyEvent.KEYCODE_DPAD_LEFT)
-            addRepeatableKeyButton("→", KeyEvent.KEYCODE_DPAD_RIGHT)
-            addRepeatableKeyButton("↑", KeyEvent.KEYCODE_DPAD_UP)
-            addRepeatableKeyButton("↓", KeyEvent.KEYCODE_DPAD_DOWN)
-
-            addBytesButton("/", "/".toByteArray())
-            addBytesButton("\\", "\\".toByteArray())
-            addKeyCodeButton("PGUP", KeyEvent.KEYCODE_PAGE_UP)
-            addKeyCodeButton("PGDN", KeyEvent.KEYCODE_PAGE_DOWN)
-            addKeyCodeButton("HOME", KeyEvent.KEYCODE_MOVE_HOME)
-            addKeyCodeButton("END", KeyEvent.KEYCODE_MOVE_END)
-
-            addKeyCodeButton("F1", KeyEvent.KEYCODE_F1)
-            addKeyCodeButton("F2", KeyEvent.KEYCODE_F2)
-            addKeyCodeButton("F3", KeyEvent.KEYCODE_F3)
-            addKeyCodeButton("F4", KeyEvent.KEYCODE_F4)
-            addKeyCodeButton("F5", KeyEvent.KEYCODE_F5)
-            addKeyCodeButton("F6", KeyEvent.KEYCODE_F6)
-            addKeyCodeButton("F7", KeyEvent.KEYCODE_F7)
-            addKeyCodeButton("F8", KeyEvent.KEYCODE_F8)
-            addKeyCodeButton("F9", KeyEvent.KEYCODE_F9)
-            addKeyCodeButton("F10", KeyEvent.KEYCODE_F10)
-
-            addActionButton("A-") { onZoomDelta?.invoke(-1f) }
-            addActionButton("A+") { onZoomDelta?.invoke(+1f) }
-            addActionButton("CPY") { onCopyRequested?.invoke() }
-            addActionButton("↻") { onRestartRequested?.invoke() }
-            if (showOverscan) {
-                overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }
-                orientationButton = addOrientationButton()
-            } else {
-                orientationButton = addOrientationButton(fullWidth = true)
-            }
-            return
-        }
-
-        addActionButton("KB") { onToggleKeyboard?.invoke() }
-        addBytesButton("ESC", byteArrayOf(0x1B))
-        addBytesButton("TAB", byteArrayOf('\t'.code.toByte()))
-        ctrlButton = addActionButton("CTRL") {
-            ctrlSticky = !ctrlSticky
-            updateCtrlStyle()
         }
         updateCtrlStyle()
 
-        addRepeatableKeyButton("←", KeyEvent.KEYCODE_DPAD_LEFT)
-        addRepeatableKeyButton("↓", KeyEvent.KEYCODE_DPAD_DOWN)
-        addRepeatableKeyButton("↑", KeyEvent.KEYCODE_DPAD_UP)
-        addRepeatableKeyButton("→", KeyEvent.KEYCODE_DPAD_RIGHT)
-
-        addBytesButton("/", "/".toByteArray())
-        addBytesButton("\\", "\\".toByteArray())
-        addBytesButton("SPC", " ".toByteArray())
-
-        addKeyCodeButton("PGUP", KeyEvent.KEYCODE_PAGE_UP)
-        addKeyCodeButton("PGDN", KeyEvent.KEYCODE_PAGE_DOWN)
-        addKeyCodeButton("HOME", KeyEvent.KEYCODE_MOVE_HOME)
-        addKeyCodeButton("END", KeyEvent.KEYCODE_MOVE_END)
-
-        addKeyCodeButton("F1", KeyEvent.KEYCODE_F1)
-        addKeyCodeButton("F2", KeyEvent.KEYCODE_F2)
-        addKeyCodeButton("F3", KeyEvent.KEYCODE_F3)
-        addKeyCodeButton("F4", KeyEvent.KEYCODE_F4)
-        addKeyCodeButton("F5", KeyEvent.KEYCODE_F5)
-        addKeyCodeButton("F6", KeyEvent.KEYCODE_F6)
-        addKeyCodeButton("F7", KeyEvent.KEYCODE_F7)
-        addKeyCodeButton("F8", KeyEvent.KEYCODE_F8)
-        addKeyCodeButton("F9", KeyEvent.KEYCODE_F9)
-        addKeyCodeButton("F10", KeyEvent.KEYCODE_F10)
-
-        addActionButton("CPY") { onCopyRequested?.invoke() }
-        addActionButton("A-") { onZoomDelta?.invoke(-1f) }
-        addActionButton("A+") { onZoomDelta?.invoke(+1f) }
-        addActionButton("↻") { onRestartRequested?.invoke() }
         if (showOverscan) {
             overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }
+            orientationButton = addOrientationButton()
+        } else {
+            orientationButton = addOrientationButton(fullWidth = verticalSidebar)
         }
-        orientationButton = addOrientationButton()
+    }
+
+    private fun buildKeySpecs(): List<KeySpec> = buildList {
+        add(KeySpec.Action("KB", R.string.help_key_kb, fullWidth = verticalSidebar) { onToggleKeyboard?.invoke() })
+        add(KeySpec.Bytes("ESC", R.string.help_key_esc, byteArrayOf(0x1B)))
+        add(KeySpec.Bytes("TAB", R.string.help_key_tab, byteArrayOf('\t'.code.toByte())))
+        add(
+            KeySpec.Action(
+                label = "CTRL",
+                helpTextRes = R.string.help_key_ctrl,
+                assign = { ctrlButton = it },
+                onClick = {
+                    ctrlSticky = !ctrlSticky
+                    updateCtrlStyle()
+                },
+            ),
+        )
+        if (verticalSidebar) {
+            add(KeySpec.Bytes("SPC", R.string.help_key_spc, " ".toByteArray()))
+            add(KeySpec.Key("←", R.string.help_key_left, KeyEvent.KEYCODE_DPAD_LEFT, repeatable = true))
+            add(KeySpec.Key("→", R.string.help_key_right, KeyEvent.KEYCODE_DPAD_RIGHT, repeatable = true))
+            add(KeySpec.Key("↑", R.string.help_key_up, KeyEvent.KEYCODE_DPAD_UP, repeatable = true))
+            add(KeySpec.Key("↓", R.string.help_key_down, KeyEvent.KEYCODE_DPAD_DOWN, repeatable = true))
+            add(KeySpec.Bytes("/", R.string.help_key_slash, "/".toByteArray()))
+            add(KeySpec.Bytes("\\", R.string.help_key_backslash, "\\".toByteArray()))
+        } else {
+            add(KeySpec.Key("←", R.string.help_key_left, KeyEvent.KEYCODE_DPAD_LEFT, repeatable = true))
+            add(KeySpec.Key("↓", R.string.help_key_down, KeyEvent.KEYCODE_DPAD_DOWN, repeatable = true))
+            add(KeySpec.Key("↑", R.string.help_key_up, KeyEvent.KEYCODE_DPAD_UP, repeatable = true))
+            add(KeySpec.Key("→", R.string.help_key_right, KeyEvent.KEYCODE_DPAD_RIGHT, repeatable = true))
+            add(KeySpec.Bytes("/", R.string.help_key_slash, "/".toByteArray()))
+            add(KeySpec.Bytes("\\", R.string.help_key_backslash, "\\".toByteArray()))
+            add(KeySpec.Bytes("SPC", R.string.help_key_spc, " ".toByteArray()))
+        }
+        add(KeySpec.Key("PGUP", R.string.help_key_pgup, KeyEvent.KEYCODE_PAGE_UP))
+        add(KeySpec.Key("PGDN", R.string.help_key_pgdn, KeyEvent.KEYCODE_PAGE_DOWN))
+        add(KeySpec.Key("HOME", R.string.help_key_home, KeyEvent.KEYCODE_MOVE_HOME))
+        add(KeySpec.Key("END", R.string.help_key_end, KeyEvent.KEYCODE_MOVE_END))
+        val fKeyHelpRes = intArrayOf(
+            R.string.help_key_f1,
+            R.string.help_key_f2,
+            R.string.help_key_f3,
+            R.string.help_key_f4,
+            R.string.help_key_f5,
+            R.string.help_key_f6,
+            R.string.help_key_f7,
+            R.string.help_key_f8,
+            R.string.help_key_f9,
+            R.string.help_key_f10,
+        )
+        for (i in fKeyHelpRes.indices) {
+            add(KeySpec.Key("F${i + 1}", fKeyHelpRes[i], KeyEvent.KEYCODE_F1 + i))
+        }
+        if (verticalSidebar) {
+            add(KeySpec.Action("A-", R.string.help_key_zoom_out) { onZoomDelta?.invoke(-1f) })
+            add(KeySpec.Action("A+", R.string.help_key_zoom_in) { onZoomDelta?.invoke(+1f) })
+            add(KeySpec.Action("CPY", R.string.help_key_copy) { onCopyRequested?.invoke() })
+        } else {
+            add(KeySpec.Action("CPY", R.string.help_key_copy) { onCopyRequested?.invoke() })
+            add(KeySpec.Action("A-", R.string.help_key_zoom_out) { onZoomDelta?.invoke(-1f) })
+            add(KeySpec.Action("A+", R.string.help_key_zoom_in) { onZoomDelta?.invoke(+1f) })
+        }
+        add(KeySpec.Action("↻", R.string.help_key_restart) { onRestartRequested?.invoke() })
+        add(KeySpec.Action("?", R.string.help_key_guide) { onHelpRequested?.invoke() })
     }
 
     fun setMonitorMode(mode: MonitorMode, bundledHtopAvailable: Boolean = true) {
         currentMode = mode
         bundledAvailable = bundledHtopAvailable
         modeButton.text = mode.badge
-        modeButton.contentDescription = context.getString(
+        val helpDesc = context.getString(
             R.string.cd_monitor_selected,
             monitorDisplayName(mode),
         )
+        UiTheme.attachHelpLabel(modeButton, helpDesc)
         when (mode) {
-            MonitorMode.HTOP -> applyBadgeStyle(modeButton, 0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
-            MonitorMode.BUNDLED_HTOP -> applyBadgeStyle(modeButton, 0xFF132F23.toInt(), 0xFF3FB950.toInt(), 0xFF56D364.toInt())
-            MonitorMode.TOP -> applyBadgeStyle(modeButton, 0xFF241D35.toInt(), 0xFFA371F7.toInt(), 0xFFD2A8FF.toInt())
+            MonitorMode.HTOP -> applyBadgeStyle(modeButton, UiTheme.SURFACE, UiTheme.BORDER, UiTheme.TEXT_PRIMARY)
+            MonitorMode.BUNDLED_HTOP -> applyBadgeStyle(modeButton, UiTheme.GREEN_FILL, UiTheme.GREEN_STROKE, UiTheme.GREEN_TEXT)
+            MonitorMode.TOP -> applyBadgeStyle(modeButton, UiTheme.PURPLE_FILL, UiTheme.PURPLE_STROKE, UiTheme.PURPLE_TEXT)
         }
     }
 
     fun setBackend(backend: ExecutionBackend) {
         currentBackend = backend
         backendButton.text = backend.badge
-        backendButton.contentDescription = context.getString(
+        val helpDesc = context.getString(
             R.string.cd_backend_selected,
             backendDisplayName(backend),
         )
+        UiTheme.attachHelpLabel(backendButton, helpDesc)
         val (fill, stroke, text) = BackendFlavor.badgeColors(backend)
         applyBadgeStyle(backendButton, fill, stroke, text)
     }
@@ -360,11 +412,12 @@ class ExtraKeysBar @JvmOverloads constructor(
         currentOverscan = preset
         val btn = overscanButton ?: return
         btn.text = preset.badge
+        UiTheme.attachHelpLabel(btn, context.getString(R.string.cd_overscan_selected, preset.label))
         when (preset) {
-            TvOverscanPreset.NONE -> applyBadgeStyle(btn, 0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFF8B949E.toInt())
-            TvOverscanPreset.COMPACT -> applyBadgeStyle(btn, 0xFF132F38.toInt(), 0xFF22D3EE.toInt(), 0xFF67E8F9.toInt())
-            TvOverscanPreset.STANDARD -> applyBadgeStyle(btn, 0xFF1F2D42.toInt(), 0xFF58A6FF.toInt(), 0xFF93C5FD.toInt())
-            TvOverscanPreset.WIDE -> applyBadgeStyle(btn, 0xFF2B2313.toInt(), 0xFFD29922.toInt(), 0xFFFACC15.toInt())
+            TvOverscanPreset.NONE -> applyBadgeStyle(btn, UiTheme.SURFACE, UiTheme.BORDER, UiTheme.TEXT_MUTED)
+            TvOverscanPreset.COMPACT -> applyBadgeStyle(btn, UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE, UiTheme.CYAN_TEXT)
+            TvOverscanPreset.STANDARD -> applyBadgeStyle(btn, UiTheme.BLUE_FILL, UiTheme.ACCENT_BLUE, UiTheme.BLUE_TEXT)
+            TvOverscanPreset.WIDE -> applyBadgeStyle(btn, UiTheme.AMBER_FILL, UiTheme.AMBER_STROKE, UiTheme.AMBER_TEXT)
         }
     }
 
@@ -373,11 +426,11 @@ class ExtraKeysBar @JvmOverloads constructor(
         focusHintView?.let { hint ->
             hint.setText(R.string.tv_hint_menu_to_hide)
             if (focused) {
-                hint.setTextColor(0xFF67E8F9.toInt())
-                hint.background = createStaticPillDrawable(0xFF132F38.toInt(), 0xFF22D3EE.toInt())
+                hint.setTextColor(UiTheme.CYAN_TEXT)
+                hint.background = UiTheme.createStaticPillDrawable(context, UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE)
             } else {
-                hint.setTextColor(0xFF8B949E.toInt())
-                hint.background = createStaticPillDrawable(0xFF0D0F12.toInt(), 0xFF30363D.toInt())
+                hint.setTextColor(UiTheme.TEXT_MUTED)
+                hint.background = UiTheme.createStaticPillDrawable(context, UiTheme.BG_DARK, UiTheme.BORDER)
             }
         }
         onBarFocusChanged?.invoke(focused)
@@ -442,7 +495,7 @@ class ExtraKeysBar @JvmOverloads constructor(
     }
 
     private fun applyBadgeStyle(button: TextView, fill: Int, stroke: Int, textColor: Int) {
-        button.background = createPillDrawable(fill, stroke)
+        button.background = UiTheme.createPillDrawable(context, fill, stroke)
         button.setTextColor(textColor)
     }
 
@@ -456,7 +509,7 @@ class ExtraKeysBar @JvmOverloads constructor(
     private fun <T : TextView> makeButton(label: String, btn: T, fullWidth: Boolean = false): T {
         btn.apply {
             text = label
-            setTextColor(0xFFE6EDF3.toInt())
+            setTextColor(UiTheme.TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (verticalSidebar) 11f else 12f)
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
@@ -468,7 +521,7 @@ class ExtraKeysBar @JvmOverloads constructor(
             }
             isFocusable = true
             isFocusableInTouchMode = false
-            background = createPillDrawable(0xFF21262D.toInt(), 0xFF30363D.toInt())
+            background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
             if (showTvMenuHint) {
                 setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
             }
@@ -530,9 +583,10 @@ class ExtraKeysBar @JvmOverloads constructor(
                 if (verticalSidebar) R.drawable.ic_bar_to_horizontal else R.drawable.ic_bar_to_vertical,
             )
             scaleType = ImageView.ScaleType.CENTER
-            contentDescription = context.getString(
+            val desc = context.getString(
                 if (verticalSidebar) R.string.cd_switch_bar_horizontal else R.string.cd_switch_bar_vertical,
             )
+            UiTheme.attachHelpLabel(this, desc)
             minimumWidth = if (verticalSidebar) 0 else dp(40)
             if (verticalSidebar) {
                 setPadding(dp(4), dp(2), dp(4), dp(2))
@@ -541,7 +595,7 @@ class ExtraKeysBar @JvmOverloads constructor(
             }
             isFocusable = true
             isFocusableInTouchMode = false
-            background = createPillDrawable(0xFF21262D.toInt(), 0xFF30363D.toInt())
+            background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
             if (showTvMenuHint) {
                 setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
             }
@@ -560,17 +614,19 @@ class ExtraKeysBar @JvmOverloads constructor(
         return btn
     }
 
-    private fun addBytesButton(label: String, bytes: ByteArray) {
+    private fun addBytesButton(label: String, bytes: ByteArray): TextView {
         val btn = makeButton(label)
         btn.setOnClickListener { onKeyBytes?.invoke(bytes) }
+        return btn
     }
 
-    private fun addKeyCodeButton(label: String, keyCode: Int) {
+    private fun addKeyCodeButton(label: String, keyCode: Int): TextView {
         val btn = makeButton(label)
         btn.setOnClickListener { onSpecialKeyCode?.invoke(keyCode) }
+        return btn
     }
 
-    private fun addRepeatableKeyButton(label: String, keyCode: Int) {
+    private fun addRepeatableKeyButton(label: String, keyCode: Int): TextView {
         val btn = makeButton(label, RepeatableKeyButton(context))
         val repeater = object : Runnable {
             override fun run() {
@@ -578,6 +634,7 @@ class ExtraKeysBar @JvmOverloads constructor(
                 btn.postDelayed(this, 55L)
             }
         }
+        activeRepeaters.add(btn to repeater)
         btn.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -614,55 +671,20 @@ class ExtraKeysBar @JvmOverloads constructor(
                 false
             }
         }
+        return btn
     }
 
     private fun updateCtrlStyle() {
         if (ctrlSticky) {
-            ctrlButton.background = createPillDrawable(0xFF1F6FEB.toInt(), 0xFF58A6FF.toInt())
-            ctrlButton.setTextColor(0xFFFFFFFF.toInt())
+            ctrlButton.background = UiTheme.createPillDrawable(context, UiTheme.ACCENT_BLUE_FILL, UiTheme.ACCENT_BLUE)
+            ctrlButton.setTextColor(UiTheme.WHITE)
         } else {
-            ctrlButton.background = createPillDrawable(0xFF21262D.toInt(), 0xFF30363D.toInt())
-            ctrlButton.setTextColor(0xFFE6EDF3.toInt())
+            ctrlButton.background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
+            ctrlButton.setTextColor(UiTheme.TEXT_PRIMARY)
         }
     }
 
-    private fun createStaticPillDrawable(fill: Int, stroke: Int): GradientDrawable =
-        GradientDrawable().apply {
-            cornerRadius = dp(6).toFloat()
-            setColor(fill)
-            setStroke(1, stroke)
-        }
-
-    private fun createPillDrawable(fill: Int, stroke: Int): Drawable {
-        val radius = dp(6).toFloat()
-        val focused = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(0xFF1F6FEB.toInt())
-            setStroke(dp(2).coerceAtLeast(2), 0xFF58A6FF.toInt())
-        }
-        val pressed = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(0xFF30363D.toInt())
-            setStroke(dp(1).coerceAtLeast(1), 0xFF58A6FF.toInt())
-        }
-        val normal = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(fill)
-            setStroke(1, stroke)
-        }
-        return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), focused)
-            addState(intArrayOf(android.R.attr.state_pressed), pressed)
-            addState(StateSet.WILD_CARD, normal)
-        }
-    }
-
-    private fun dp(value: Int): Int =
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
-            resources.displayMetrics,
-        ).toInt()
+    private fun dp(value: Int): Int = UiTheme.dp(context, value)
 
     companion object {
         private const val COL_LEFT = "col_left"

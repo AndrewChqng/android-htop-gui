@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="btn_use_shizuku">Use Shizuku</string>
+    <string name="backend_shizuku_name">Shizuku</string>
+    <string name="backend_shizuku_option">Shizuku — service access with or without root</string>
+    <string name="notice_shizuku_not_running">Shizuku is not running. Start the Shizuku app, or select Root or Non-root.</string>
+    <string name="notice_shizuku_permission_requesting">Requesting Shizuku permission.</string>
+    <string name="notice_shizuku_permission_denied">Shizuku permission was denied. Grant access in Shizuku or choose another backend.</string>
+    <string name="banner_shizuku_permission_denied">Shizuku permission denied. Grant access or choose another backend.</string>
+    <string name="banner_shizuku_permission_failed">Cannot start %1$s via Shizuku. Check that the Shizuku service is running.</string>
+    <string name="banner_shizuku_not_running">Shizuku is not running. Start Shizuku or choose another backend.</string>
+    <string name="help_banner_use_shizuku">Restart session using Shizuku service</string>
+    <string name="guide_backends_body">• ROOT — Full system process list via su (requires an authorized root manager).\n• SHZ — Shizuku privileged shell service (works with ADB/wireless debugging or root).\n• USER — Non-root app sandbox view (limited process visibility).</string>
 </resources>
