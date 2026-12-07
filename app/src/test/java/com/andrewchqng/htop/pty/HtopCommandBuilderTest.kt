@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class HtopCommandBuilderTest {
 
@@ -101,7 +103,8 @@ class HtopCommandBuilderTest {
         )
         assertFalse(nonRoot.contains("/system_ext/bin/htop"))
         assertTrue(nonRoot.contains("BUNDLED='$bundledPath'"))
-        assertTrue(nonRoot.contains("/data/local/tmp/.android-htop-bundled"))
+        assertTrue(nonRoot.contains("/data/local/tmp/.android-htop-\$TMP_UID"))
+        assertTrue(nonRoot.contains("htop-bundled"))
         assertTrue(nonRoot.contains("exec \"\$BUNDLED\" '-d' '5'"))
         assertTrue(nonRoot.contains("exec \"\$TMP_HTOP\" '-d' '5'"))
         assertFalse(nonRoot.contains("su -i -c"))
@@ -150,9 +153,81 @@ class HtopCommandBuilderTest {
         )
         assertTrue(bundled.contains("cmp \"\$BUNDLED\" \"\$TMP_HTOP\" >/dev/null 2>&1"))
         assertFalse(bundled.contains("cmp -s"))
+        assertTrue(bundled.contains("[ -O \"\$TMP_DIR\" ]"))
         assertTrue(bundled.contains("0|uid=0\\(*"))
         assertTrue(bundled.contains("grep -q -- \"--interactive\""))
         assertFalse(bundled.contains("grep -q -- \"-i\""))
+    }
+
+    @Test
+    fun testAllGeneratedCommandsPassPosixShellSyntaxCheck() {
+        val trickyConfig = "/tmp/dir with 'quotes'/cfg"
+        val trickyHome = "/tmp/home with spaces"
+        val bundled = "/tmp/lib/arm64/lib'htop'.so"
+        for (mode in MonitorMode.entries) {
+            for (asRoot in listOf(false, true)) {
+                val cmd = HtopCommandBuilder.buildCommand(
+                    configDir = trickyConfig,
+                    homeDir = trickyHome,
+                    asRoot = asRoot,
+                    extraArgs = listOf("-d", "10", "arg'with quote"),
+                    mode = mode,
+                    bundledHtopPath = bundled,
+                )
+                val proc = ProcessBuilder("sh", "-n", "-c", cmd).start()
+                val err = proc.errorStream.bufferedReader().readText()
+                assertEquals("sh -n failed for mode=$mode asRoot=$asRoot: $err", 0, proc.waitFor())
+            }
+        }
+    }
+
+    @Test
+    fun testNonRootBundledAndTopCommandsExecuteStubs() {
+        val tempRoot = Files.createTempDirectory("htop-cmd-test").toFile()
+        try {
+            val configDir = File(tempRoot, "cfg")
+            val homeDir = File(tempRoot, "home").apply { mkdirs() }
+            val stubBin = File(tempRoot, "bin").apply { mkdirs() }
+            val stubTop = File(stubBin, "top").apply {
+                writeText("#!/bin/sh\necho \"STUB_TOP \$*\"\n")
+                setExecutable(true)
+            }
+            val stubBundled = File(tempRoot, "libhtop_bundled.so").apply {
+                writeText("#!/bin/sh\necho \"STUB_BUNDLED \$*\"\n")
+                setExecutable(true)
+            }
+
+            val bundledCmd = HtopCommandBuilder.buildCommand(
+                configDir = configDir.absolutePath,
+                homeDir = homeDir.absolutePath,
+                asRoot = false,
+                extraArgs = listOf("-d", "5"),
+                mode = MonitorMode.BUNDLED_HTOP,
+                bundledHtopPath = stubBundled.absolutePath,
+            )
+            val bundledProc = ProcessBuilder("sh", "-c", bundledCmd).start()
+            val bundledOut = bundledProc.inputStream.bufferedReader().readText().trim()
+            assertEquals(0, bundledProc.waitFor())
+            assertEquals("STUB_BUNDLED -d 5", bundledOut)
+            assertTrue(File(configDir, "htop").isDirectory)
+
+            val topCmd = HtopCommandBuilder.buildCommand(
+                configDir = configDir.absolutePath,
+                homeDir = homeDir.absolutePath,
+                asRoot = false,
+                extraArgs = listOf("-H"),
+                mode = MonitorMode.TOP,
+            )
+            val topProc = ProcessBuilder("sh", "-c", topCmd).apply {
+                environment()["PATH"] = "${stubBin.absolutePath}:/usr/bin:/bin"
+            }.start()
+            val topOut = topProc.inputStream.bufferedReader().readText().trim()
+            assertEquals(0, topProc.waitFor())
+            assertEquals("STUB_TOP -d 1 -H", topOut)
+            assertTrue(stubTop.exists())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 
     @Test

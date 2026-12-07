@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   sync-and-build:
@@ -90,8 +91,8 @@ jobs:
           HTOP_VERSION: ${{ steps.check.outputs.htop_version }}
           NCURSES_VERSION: ${{ inputs.ncurses_version }}
         run: |
-          ndk=$(echo third_party/android-htop/build/ndk/android-ndk-*)
-          if [ -d "$ndk" ]; then
+          ndk="$(find third_party/android-htop/build/ndk -mindepth 1 -maxdepth 1 -type d -name 'android-ndk-*' | head -n1)"
+          if [ -n "$ndk" ] && [ -d "$ndk" ]; then
             export ANDROID_NDK_HOME="$GITHUB_WORKSPACE/$ndk"
           fi
           chmod +x ./scripts/build-bundled-htop.sh
@@ -105,12 +106,35 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - name: Run unit tests
+      - name: Run unit tests, Lint, and verify native ELF constraints
         if: steps.check.outputs.rebuild == 'true'
-        run: ./gradlew testStandardDebugUnitTest testLegacyDebugUnitTest --console=plain
+        run: |
+          ./gradlew testStandardDebugUnitTest testLegacyDebugUnitTest lintStandardDebug lintLegacyDebug --console=plain
+          ndk="$(find third_party/android-htop/build/ndk -mindepth 1 -maxdepth 1 -type d -name 'android-ndk-*' | head -n1)"
+          READELF="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if "$READELF" -s app/src/main/jniLibs/*/libhtop_bundled.so | grep -E "@LIBC_"; then
+            echo "ERROR: Found post-API-21 Bionic symbol dependency in libhtop_bundled.so" >&2
+            exit 1
+          fi
+          for abi in arm64-v8a x86_64; do
+            "$READELF" -l "app/src/main/jniLibs/$abi/libhtop_bundled.so" | awk '
+              $1 == "LOAD" {
+                found = 1
+                align = strtonum($NF)
+                if (align < 16384 || (align % 16384) != 0) bad = 1
+              }
+              END { exit (found && !bad) ? 0 : 1 }
+            '
+          done
+          if strings app/src/main/jniLibs/*/libhtop_bundled.so | grep -q "/home/"; then
+            echo "ERROR: Found unmapped /home/ path in libhtop_bundled.so" >&2
+            exit 1
+          fi
 
-      - name: Commit and push updated version metadata
+      - name: Create or update Pull Request with updated version metadata
         if: steps.check.outputs.rebuild == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -122,5 +146,11 @@ jobs:
           htop_ver="$(sed -n 's/^htop=//p' third_party/VERSIONS.txt)"
           ncurses_ver="$(sed -n 's/^ncurses=//p' third_party/VERSIONS.txt)"
           sub_short="$(git -C third_party/android-htop rev-parse --short HEAD)"
-          git commit -m "chore(bundled-htop): sync arter97/android-htop @ $sub_short (htop $htop_ver, ncurses $ncurses_ver)"
-          git push origin HEAD:main
+          branch="chore/update-bundled-htop"
+          title="chore(bundled-htop): sync arter97/android-htop @ $sub_short (htop $htop_ver, ncurses $ncurses_ver)"
+          git checkout -B "$branch"
+          git commit -m "$title"
+          git push -f origin "$branch"
+          if ! gh pr list --head "$branch" --state open --json number --jq '.[0].number' | grep -q '[0-9]'; then
+            gh pr create --base main --head "$branch" --title "$title" --body "Automated update of bundled \`htop\` ($htop_ver) and \`ncurses\` ($ncurses_ver) via \`arter97/android-htop\` ($sub_short)."
+          fi

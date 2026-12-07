@@ -138,17 +138,32 @@ cat > "$COMPAT_INC_DIR/wctype.h" <<'EOF'
 #include_next <wctype.h>
 
 #if defined(__ANDROID__) && defined(__ANDROID_API__) && (__ANDROID_API__ < 26)
+#include <android/api-level.h>
+
 static inline int __android_htop_iswprint(wint_t __wc) {
+    static int __device_api = 0;
     unsigned long __cp = (unsigned long)__wc;
     if ((iswprint)(__wc)) {
         return 1;
     }
+    if (__device_api == 0) {
+        __device_api = android_get_device_api_level();
+    }
+    if (__device_api >= 26) {
+        return 0;
+    }
     if (__cp < 0xA0UL || __cp == 0xADUL) {
         return 0;
     }
-    if (__cp > 0x10FFFFUL || (__cp >= 0xD800UL && __cp <= 0xDFFFUL) ||
-        (__cp >= 0xFDD0UL && __cp <= 0xFDEFUL) || ((__cp & 0xFFFEUL) == 0xFFFEUL) ||
-        __cp == 0x2028UL || __cp == 0x2029UL) {
+    if (__cp > 0x10FFFFUL ||
+        (__cp >= 0xD800UL && __cp <= 0xDFFFUL) ||
+        (__cp >= 0xFDD0UL && __cp <= 0xFDEFUL) ||
+        ((__cp & 0xFFFEUL) == 0xFFFEUL) ||
+        (__cp >= 0x200BUL && __cp <= 0x200FUL) ||
+        (__cp >= 0x2028UL && __cp <= 0x202FUL) ||
+        (__cp >= 0x2060UL && __cp <= 0x206FUL) ||
+        (__cp >= 0xFE00UL && __cp <= 0xFE0FUL) ||
+        __cp == 0xFEFFUL) {
         return 0;
     }
     return 1;
@@ -209,33 +224,64 @@ if [ -n "${HTOP_VERSION:-}" ] && [ -d "$WORK_DIR/htop-${HTOP_VERSION#v}" ]; then
   [ -f "$WORK_DIR/htop-$HTOP_VERSION.tar.xz" ] || : > "$WORK_DIR/htop-$HTOP_VERSION.tar.xz"
 fi
 
-"$SUBMODULE_DIR/build.sh" "${PASSTHROUGH_ARGS[@]}"
-
-# Verify SHA-256 of downloaded tarballs when non-empty archives exist in WORK_DIR.
 NCURSES_TAR="$WORK_DIR/ncurses-${NCURSES_VERSION:-}.tar.gz"
 HTOP_TAR="$WORK_DIR/htop-${HTOP_VERSION:-}.tar.xz"
 ACTUAL_NCURSES_SHA256="$PINNED_NCURSES_SHA256"
 ACTUAL_HTOP_SHA256="$PINNED_HTOP_SHA256"
 
-if [ -s "$NCURSES_TAR" ]; then
-  ACTUAL_NCURSES_SHA256="$(sha256sum "$NCURSES_TAR" | awk '{print $1}')"
-  if [ "${NCURSES_VERSION:-}" = "$PINNED_NCURSES_VERSION" ] && [ -n "$PINNED_NCURSES_SHA256" ]; then
-    if [ "$ACTUAL_NCURSES_SHA256" != "$PINNED_NCURSES_SHA256" ]; then
+# Download and verify pinned source tarballs BEFORE executing third_party/android-htop/build.sh.
+if [ -n "${NCURSES_VERSION:-}" ] && [ ! -d "$WORK_DIR/ncurses-$NCURSES_VERSION" ]; then
+  if [ ! -f "$NCURSES_TAR" ]; then
+    NCURSES_MIRRORS="${NCURSES_MIRRORS:-https://ftp.gnu.org/gnu/ncurses https://invisible-mirror.net/archives/ncurses https://ftpmirror.gnu.org/gnu/ncurses}"
+    downloaded_ncurses=0
+    for mirror in $NCURSES_MIRRORS; do
+      if curl --retry 3 --retry-delay 2 --connect-timeout 20 -fsSL \
+          "$mirror/ncurses-$NCURSES_VERSION.tar.gz" -o "$NCURSES_TAR.tmp"; then
+        mv -f "$NCURSES_TAR.tmp" "$NCURSES_TAR"
+        downloaded_ncurses=1
+        break
+      fi
+      rm -f "$NCURSES_TAR.tmp"
+    done
+    if [ "$downloaded_ncurses" -ne 1 ]; then
+      echo "ERROR: failed to download ncurses-$NCURSES_VERSION.tar.gz from all mirrors" >&2
+      exit 1
+    fi
+  fi
+  if [ -s "$NCURSES_TAR" ]; then
+    ACTUAL_NCURSES_SHA256="$(sha256sum "$NCURSES_TAR" | awk '{print $1}')"
+    if [ "$NCURSES_VERSION" = "$PINNED_NCURSES_VERSION" ] && [ -n "$PINNED_NCURSES_SHA256" ] && \
+       [ "$ACTUAL_NCURSES_SHA256" != "$PINNED_NCURSES_SHA256" ]; then
       echo "ERROR: ncurses tarball SHA-256 mismatch: expected $PINNED_NCURSES_SHA256, got $ACTUAL_NCURSES_SHA256" >&2
+      rm -f "$NCURSES_TAR"
       exit 1
     fi
   fi
 fi
 
-if [ -s "$HTOP_TAR" ]; then
-  ACTUAL_HTOP_SHA256="$(sha256sum "$HTOP_TAR" | awk '{print $1}')"
-  if [ "${HTOP_VERSION:-}" = "$PINNED_HTOP_VERSION" ] && [ -n "$PINNED_HTOP_SHA256" ]; then
-    if [ "$ACTUAL_HTOP_SHA256" != "$PINNED_HTOP_SHA256" ]; then
+if [ -n "${HTOP_VERSION:-}" ] && [ ! -d "$WORK_DIR/htop-${HTOP_VERSION#v}" ]; then
+  if [ ! -f "$HTOP_TAR" ]; then
+    if ! curl --retry 3 --retry-delay 2 --connect-timeout 20 -fsSL \
+        "https://github.com/htop-dev/htop/releases/download/$HTOP_VERSION/htop-${HTOP_VERSION#v}.tar.xz" \
+        -o "$HTOP_TAR.tmp"; then
+      rm -f "$HTOP_TAR.tmp"
+      echo "ERROR: failed to download htop-${HTOP_VERSION#v}.tar.xz" >&2
+      exit 1
+    fi
+    mv -f "$HTOP_TAR.tmp" "$HTOP_TAR"
+  fi
+  if [ -s "$HTOP_TAR" ]; then
+    ACTUAL_HTOP_SHA256="$(sha256sum "$HTOP_TAR" | awk '{print $1}')"
+    if [ "$HTOP_VERSION" = "$PINNED_HTOP_VERSION" ] && [ -n "$PINNED_HTOP_SHA256" ] && \
+       [ "$ACTUAL_HTOP_SHA256" != "$PINNED_HTOP_SHA256" ]; then
       echo "ERROR: htop tarball SHA-256 mismatch: expected $PINNED_HTOP_SHA256, got $ACTUAL_HTOP_SHA256" >&2
+      rm -f "$HTOP_TAR"
       exit 1
     fi
   fi
 fi
+
+"$SUBMODULE_DIR/build.sh" "${PASSTHROUGH_ARGS[@]}"
 
 READELF=""
 if [ -n "${ANDROID_NDK_HOME:-}" ] && [ -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" ]; then
@@ -253,8 +299,15 @@ for abi in $ABIS; do
   if [ -n "$READELF" ]; then
     case "$abi" in
       arm64-v8a|x86_64)
-        if ! "$READELF" -l "$bin" | grep -q '0x4000'; then
-          echo "ERROR: $abi binary is not 16 KB (0x4000) page-aligned (use Android NDK r28+)" >&2
+        if ! "$READELF" -l "$bin" | awk '
+          $1 == "LOAD" {
+            found = 1
+            align = strtonum($NF)
+            if (align < 16384 || (align % 16384) != 0) bad = 1
+          }
+          END { exit (found && !bad) ? 0 : 1 }
+        '; then
+          echo "ERROR: $abi binary is not 16 KB (0x4000) page-aligned on all LOAD segments (use Android NDK r28+)" >&2
           exit 1
         fi
         ;;
