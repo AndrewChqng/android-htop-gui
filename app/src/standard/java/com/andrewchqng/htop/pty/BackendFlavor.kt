@@ -110,7 +110,7 @@ object BackendFlavor {
             if (backend == ExecutionBackend.SHIZUKU) {
                 if (!ShizukuHelper.isRunning()) {
                     onNotice(activity.getString(R.string.notice_shizuku_not_running) + "\r\n")
-                    onBanner(activity.getString(R.string.banner_shizuku_permission_failed, modeLabel))
+                    onBanner(activity.getString(R.string.banner_shizuku_not_running))
                     return null
                 }
                 if (!ShizukuHelper.isPermissionGranted()) {

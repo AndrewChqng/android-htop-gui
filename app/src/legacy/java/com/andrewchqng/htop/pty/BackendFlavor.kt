@@ -3,6 +3,7 @@ package com.andrewchqng.htop.pty
 import android.app.Activity
 import android.widget.Button
 import android.widget.LinearLayout
+import com.andrewchqng.htop.R
 import java.io.File
 
 object BackendFlavor {

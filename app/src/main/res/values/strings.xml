@@ -36,4 +36,5 @@
     <string name="notice_shizuku_permission_denied">Shizuku permission was denied. Grant access in Shizuku or choose another backend.</string>
     <string name="banner_shizuku_permission_denied">Shizuku permission denied. Grant access or choose another backend.</string>
     <string name="banner_shizuku_permission_failed">Cannot start %1$s via Shizuku. Check that the Shizuku service is running.</string>
+    <string name="banner_shizuku_not_running">Shizuku is not running. Start Shizuku or choose another backend.</string>
 </resources>
