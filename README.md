@@ -58,7 +58,7 @@ Two product flavors are built from the same source tree:
 - **`standard`** (default): **Android 7.0 (API 24)+** · Root (`su`), Shizuku (`SHZ`), & Non-Root (`USER`) · v2/v3 APK signing
 - **`legacy`**: **Android 5.0 (API 21)+** · Root (`su` / SuperSU / Magisk) & Non-Root (`USER`), Shizuku excluded · v1/v2/v3 APK signing (`versionNameSuffix = "-legacy"`)
 
-Both flavors have been tested on Android 17 (API 37) on the Fire Max 11 listed below. API 36 is the app's compile and target SDK, not an upper Android-version limit.
+Both flavors have been tested on Android 17 (API 37) on the Fire Max 11 listed below. API 37 is the app's compile and target SDK.
 
 Root and Shizuku features require an appropriately configured root solution or
 the separately installed Shizuku app. All monitor modes work only to the extent
@@ -159,7 +159,7 @@ adb shell am start -n com.andrewchqng.htop/.MainActivity --es backend shizuku --
 
 [`arter97/android-htop`](https://github.com/arter97/android-htop) is mounted as a Git submodule at `third_party/android-htop` and invoked through [`scripts/build-bundled-htop.sh`](scripts/build-bundled-htop.sh), which cross-compiles static `ncurses` + `htop` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`, verifies 16 KB ELF page alignment, installs `app/src/main/jniLibs/<abi>/libhtop_bundled.so`, and writes [`third_party/VERSIONS.txt`](third_party/VERSIONS.txt).
 
-- **Automated CI Sync**: [`.github/workflows/update-bundled-htop.yml`](.github/workflows/update-bundled-htop.yml) runs daily (and on `workflow_dispatch`) to check for new `arter97/android-htop` commits or upstream `htop-dev/htop` releases, rebuilds all `jniLibs`, runs unit tests, and commits updates to `main`.
+- **Automated CI Sync**: [`.github/workflows/update-bundled-htop.yml`](.github/workflows/update-bundled-htop.yml) runs daily (and on `workflow_dispatch`) to check for new `arter97/android-htop` commits or upstream `htop-dev/htop` releases, rebuilds all `jniLibs`, runs unit tests, and opens/updates a PR (`chore/update-bundled-htop`) updating `third_party/android-htop` and `third_party/VERSIONS.txt`.
 - **Local Rebuild**: On Linux, install the same host packages used by CI (`ncurses-bin`, `ncurses-term`, `xz-utils`, `file`, and `binutils`), and install Android NDK `28.2.13676358` through the Android SDK. The script accepts `ANDROID_NDK_HOME` to select that NDK:
 
 ```bash
@@ -171,7 +171,7 @@ ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/28.2.13676358 \
 
 ## Build from Source
 
-Requirements: Android SDK (`compileSdk 36`, NDK `28.2.13676358`, CMake `3.22.1`), JDK 21, `adb`. Ensure `JAVA_HOME` points to your JDK 21 installation (or that JDK 21 is selected on `PATH`).
+Requirements: Android SDK (`compileSdk 37`, NDK `28.2.13676358`, CMake `3.22.1`), JDK 21+, `adb`.
 
 Builds output `standard` and `legacy` flavor per-ABI split APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and combined `universal` APKs under `app/build/outputs/apk/<flavor>/<buildType>/`. Signed builds also produce `.apks` archives under `app/build/outputs/apks/<flavor>/<buildType>/`; debug builds are signed by default, while release archives require release signing to be configured:
 
@@ -209,7 +209,7 @@ and [Security Policy](SECURITY.md).
 
 ## Credits & License Notices
 
-The original source code in this repository is licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`). See [`LICENSE`](LICENSE).
+The original source code in this repository is licensed under **`GPL-3.0-or-later OR GPL-2.0-or-later`** (at your option). See [`LICENSE`](LICENSE).
 
 See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for full open-source attributions ([`arter97/android-htop`](https://github.com/arter97/android-htop), [`htop-dev/htop`](https://github.com/htop-dev/htop) `GPL-2.0-only`, GNU `ncurses`, and [`Shizuku`](https://github.com/RikkaApps/Shizuku-API) `Apache-2.0`).
 

@@ -1,0 +1,2 @@
+- Add legacy flavor supporting Android 5.0 (API 21)+ alongside standard (API 24+)
+- Fix Android 5.x compatibility in native PTY, bundled htop, and UI rendering

@@ -1,0 +1,2 @@
+- Upgrade AGP 9.5.3, Gradle 9.9.3, compileSdk/targetSdk 37, and core-ktx 1.19.1
+- Harden PTY/Shizuku session lifecycle, terminal wide-char handling, and pre-build hash verification

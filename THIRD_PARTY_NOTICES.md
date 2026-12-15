@@ -5,7 +5,7 @@ The `android-htop-gui` application source code is licensed under **`GPL-3.0-or-l
 This project includes or adapts the following third-party open-source components:
 
 ## android-htop-gui
-- **License**: GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
+- **License**: `GPL-3.0-or-later OR GPL-2.0-or-later` (at your option)
 - **Component**: Original application source code
 - **Copyright**: Andrew Chang and contributors
 

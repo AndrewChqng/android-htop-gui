@@ -20,8 +20,8 @@ android {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.5.2"
+        versionCode = 11
+        versionName = "1.5.3"
     }
 
     flavorDimensions += "distribution"
@@ -149,7 +149,8 @@ val ensureBundledHtop = tasks.register<Exec>("ensureBundledHtop") {
         .getOrElse(false)
     inputs.file(versionsFile).optional()
     outputs.files(requiredAbis.map { File(jniDir, "$it/libhtop_bundled.so") })
-    if (System.getenv("API").isNullOrBlank()) {
+    val envApi = providers.environmentVariable("API").orNull
+    if (envApi.isNullOrBlank()) {
         environment("API", targetApi)
     }
     onlyIf {
@@ -251,16 +252,18 @@ listOf("standard" to "Standard", "legacy" to "Legacy").forEach { (flavorLower, f
                             .build()
                     }
 
+                    val sdkTargeting = primaryVariant.targeting.sdkVersionTargeting
+                    val cleanTargeting = primaryVariant.targeting.toBuilder().apply {
+                        if (sdkTargeting.valueCount > 0) {
+                            setSdkVersionTargeting(
+                                SdkVersionTargeting.newBuilder()
+                                    .addValue(sdkTargeting.getValue(0))
+                                    .build(),
+                            )
+                        }
+                    }.build()
                     val cleanVariant = primaryVariant.toBuilder()
-                        .setTargeting(
-                            primaryVariant.targeting.toBuilder()
-                                .setSdkVersionTargeting(
-                                    SdkVersionTargeting.newBuilder()
-                                        .addValue(primaryVariant.targeting.sdkVersionTargeting.getValue(0))
-                                        .build(),
-                                )
-                                .build(),
-                        )
+                        .setTargeting(cleanTargeting)
                         .clearVariantNumber()
                         .clearApkSet()
                         .addAllApkSet(remappedApkSets)

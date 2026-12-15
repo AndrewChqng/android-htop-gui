@@ -1,0 +1,2 @@
+- Add first-use guide dialog and long-press/hover help labels across toolbar and banners
+- Refactor UI theme helpers and flavor-specific backend code

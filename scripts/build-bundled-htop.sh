@@ -32,14 +32,17 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --jni-dir)
+      [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       JNI_TARGET_DIR="$2"
       shift 2
       ;;
     --ncurses-src)
+      [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       NCURSES_SRC_DIR="$2"
       shift 2
       ;;
     --htop-src)
+      [ "$#" -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       HTOP_SRC_DIR="$2"
       shift 2
       ;;
@@ -146,10 +149,12 @@ static inline int __android_htop_iswprint(wint_t __wc) {
     if ((iswprint)(__wc)) {
         return 1;
     }
-    if (__device_api == 0) {
-        __device_api = android_get_device_api_level();
+    int api = __atomic_load_n(&__device_api, __ATOMIC_RELAXED);
+    if (api == 0) {
+        api = android_get_device_api_level();
+        __atomic_store_n(&__device_api, api, __ATOMIC_RELAXED);
     }
-    if (__device_api >= 26) {
+    if (api >= 26) {
         return 0;
     }
     if (__cp < 0xA0UL || __cp == 0xADUL) {
@@ -299,14 +304,7 @@ for abi in $ABIS; do
   if [ -n "$READELF" ]; then
     case "$abi" in
       arm64-v8a|x86_64)
-        if ! "$READELF" -l "$bin" | awk '
-          $1 == "LOAD" {
-            found = 1
-            align = strtonum($NF)
-            if (align < 16384 || (align % 16384) != 0) bad = 1
-          }
-          END { exit (found && !bad) ? 0 : 1 }
-        '; then
+        if ! bash "$(dirname "$0")/verify-elf.sh" "$READELF" "$bin"; then
           echo "ERROR: $abi binary is not 16 KB (0x4000) page-aligned on all LOAD segments (use Android NDK r28+)" >&2
           exit 1
         fi
