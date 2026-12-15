@@ -19,7 +19,11 @@ object BackendFlavor {
 
     fun badgeColors(backend: ExecutionBackend): Triple<Int, Int, Int> =
         BackendFlavorCommon.commonBadgeColors(backend)
-            ?: Triple(0xFF21262D.toInt(), 0xFF30363D.toInt(), 0xFFE6EDF3.toInt())
+            ?: Triple(
+                com.andrewchqng.htop.ui.UiTheme.SURFACE,
+                com.andrewchqng.htop.ui.UiTheme.BORDER,
+                com.andrewchqng.htop.ui.UiTheme.TEXT_PRIMARY,
+            )
 
     fun parseBackendExtra(raw: String?): ExecutionBackend? =
         BackendFlavorCommon.parseCommonBackendExtra(raw)

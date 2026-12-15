@@ -121,17 +121,32 @@ class TerminalView @JvmOverloads constructor(
     private var multiTouchUsed = false
     private var activeMouseButton = -1
     private var activeMouseDown = false
+    private var isScaling = false
+    private val pendingScaleResize = Runnable { updateTerminalGridSize() }
 
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                isScaling = true
+                return true
+            }
+
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val next = (fontSizeSp * detector.scaleFactor).coerceIn(7f, 28f)
                 if (abs(next - fontSizeSp) >= 0.05f) {
                     fontSizeSp = next
-                    onFontSizeChanged?.invoke(fontSizeSp)
+                    removeCallbacks(pendingScaleResize)
+                    postDelayed(pendingScaleResize, 100L)
                 }
                 return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                isScaling = false
+                removeCallbacks(pendingScaleResize)
+                updateTerminalGridSize()
+                onFontSizeChanged?.invoke(fontSizeSp)
             }
         },
     )
@@ -303,13 +318,38 @@ class TerminalView @JvmOverloads constructor(
             while (c < cols) {
                 val idx = rowOff + c
                 val cp = snapChars[idx]
-                if (cp == TerminalBuffer.WIDE_CONTINUATION || cp <= ' '.code) {
+                if (cp == TerminalBuffer.WIDE_CONTINUATION) {
                     c++
                     continue
                 }
                 val attrs = snapAttrs[idx]
                 if ((attrs and TerminalBuffer.ATTR_INVISIBLE) != 0) {
                     c++
+                    continue
+                }
+                val hasDecor = (attrs and (TerminalBuffer.ATTR_UNDERLINE or TerminalBuffer.ATTR_STRIKETHROUGH)) != 0
+                if (cp <= ' '.code) {
+                    if (!hasDecor) {
+                        c++
+                        continue
+                    }
+                    val effFg = effectiveFg(snapFg[idx], snapBg[idx], attrs)
+                    val startCol = c
+                    c++
+                    while (c < cols) {
+                        val nIdx = rowOff + c
+                        val nCp = snapChars[nIdx]
+                        val nAttrs = snapAttrs[nIdx]
+                        if (nCp == TerminalBuffer.WIDE_CONTINUATION || nCp > ' '.code ||
+                            nAttrs != attrs ||
+                            effectiveFg(snapFg[nIdx], snapBg[nIdx], nAttrs) != effFg
+                        ) {
+                            break
+                        }
+                        c++
+                    }
+                    val x = originX + startCol * cellWidth
+                    drawDecorations(canvas, x, x + (c - startCol) * cellWidth, top, bottom, baseline, effFg, attrs)
                     continue
                 }
                 val effFg = effectiveFg(snapFg[idx], snapBg[idx], attrs)

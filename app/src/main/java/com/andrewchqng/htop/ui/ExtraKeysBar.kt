@@ -99,6 +99,8 @@ class ExtraKeysBar @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         cancelActiveRepeaters()
+        activePopup?.dismiss()
+        activePopup = null
         super.onDetachedFromWindow()
     }
 
@@ -473,13 +475,22 @@ class ExtraKeysBar @JvmOverloads constructor(
         }
     }
 
+    private var activePopup: PopupMenu? = null
+
     private fun <T> showOptionMenu(
         anchor: TextView,
         options: List<Pair<T, String>>,
         current: T,
         onSelected: (T) -> Unit,
     ) {
+        activePopup?.dismiss()
         val popup = PopupMenu(context, anchor)
+        activePopup = popup
+        popup.setOnDismissListener {
+            if (activePopup === popup) {
+                activePopup = null
+            }
+        }
         options.forEachIndexed { index, (option, label) ->
             val title = if (option == current) "✓ $label" else label
             popup.menu.add(0, index, index, title)
@@ -522,9 +533,7 @@ class ExtraKeysBar @JvmOverloads constructor(
             isFocusable = true
             isFocusableInTouchMode = false
             background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
-            if (showTvMenuHint) {
-                setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
-            }
+            setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
         }
         attachViewToLayout(btn, fullWidth)
         return btn
@@ -596,9 +605,7 @@ class ExtraKeysBar @JvmOverloads constructor(
             isFocusable = true
             isFocusableInTouchMode = false
             background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
-            if (showTvMenuHint) {
-                setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
-            }
+            setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
             setOnClickListener { onToggleBarOrientation?.invoke() }
         }
         attachViewToLayout(btn, fullWidth)
@@ -616,7 +623,19 @@ class ExtraKeysBar @JvmOverloads constructor(
 
     private fun addBytesButton(label: String, bytes: ByteArray): TextView {
         val btn = makeButton(label)
-        btn.setOnClickListener { onKeyBytes?.invoke(bytes) }
+        btn.setOnClickListener {
+            val ctrl = consumeCtrl()
+            val out = if (ctrl && bytes.size == 1) {
+                InputEncoder.encodeText(
+                    bytes[0].toInt().toChar().toString(),
+                    ctrl = true,
+                    alt = false,
+                )
+            } else {
+                bytes
+            }
+            onKeyBytes?.invoke(out)
+        }
         return btn
     }
 

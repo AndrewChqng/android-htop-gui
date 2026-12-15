@@ -71,6 +71,8 @@ class MainActivity : Activity() {
     private var lastInsetTop = 0
     private var lastInsetRight = 0
     private var lastInsetBottom = 0
+    private var lastNavInsetBottom = 0
+    private var waitingForGuideDismiss = false
     private var tvBarToast: Toast? = null
     private var guideDialog: Dialog? = null
 
@@ -96,8 +98,9 @@ class MainActivity : Activity() {
         }
         val savedFontSp = appPrefs.loadFontSizeSp(defaultFontSp)
         val bundledAvailable = resolveBundledHtopPath() != null
+        val allowBackendExtra = callingPackage == null || callingPackage == packageName
         monitorMode = appPrefs.loadMonitorMode(intent, bundledAvailable)
-        activeBackend = appPrefs.loadBackend(intent)
+        activeBackend = appPrefs.loadBackend(if (allowBackendExtra) intent else null)
         tvOverscanPreset = appPrefs.loadOverscanPreset(intent)
         useVerticalBar = appPrefs.loadBarVertical(intent, isTvDevice)
 
@@ -151,6 +154,7 @@ class MainActivity : Activity() {
             lastInsetTop = insets.top
             lastInsetRight = insets.right
             lastInsetBottom = insets.bottom
+            lastNavInsetBottom = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             applyRootPadding()
             windowInsets
         }
@@ -186,11 +190,12 @@ class MainActivity : Activity() {
             )
         }
         syncDefaultFocus()
-        if (FirstUseGuidePolicy.shouldShow(
-                alreadySeen = appPrefs.hasSeenFirstUseGuide(),
-                requestedExtra = appPrefs.parseRequestedGuide(intent),
-            )
-        ) {
+        val shouldShowGuide = FirstUseGuidePolicy.shouldShow(
+            alreadySeen = appPrefs.hasSeenFirstUseGuide(),
+            requestedExtra = appPrefs.parseRequestedGuide(intent),
+        )
+        waitingForGuideDismiss = shouldShowGuide
+        if (shouldShowGuide) {
             rootLayout.post {
                 if (!isDestroyed && !isFinishing) {
                     showFirstUseGuide()
@@ -229,12 +234,28 @@ class MainActivity : Activity() {
     private fun applyRootPadding() {
         val tvPadH = if (isTvDevice) dp(tvOverscanPreset.horizontalDp) else 0
         val tvPadV = if (isTvDevice) dp(tvOverscanPreset.verticalDp) else 0
+        val barHandlesBottom = !useVerticalBar && extraKeysBar.visibility == View.VISIBLE
         rootLayout.setPadding(
             maxOf(lastInsetLeft, tvPadH),
             maxOf(lastInsetTop, tvPadV),
             maxOf(lastInsetRight, tvPadH),
-            maxOf(lastInsetBottom, tvPadV),
+            if (barHandlesBottom) tvPadV else maxOf(lastInsetBottom, tvPadV),
         )
+        extraKeysBar.setPadding(
+            0,
+            0,
+            0,
+            if (barHandlesBottom) maxOf(lastInsetBottom - tvPadV, 0) else 0,
+        )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        guideDialog?.let { dialog ->
+            if (dialog.isShowing) {
+                FirstUseGuideDialog.resize(this, dialog, isTvDevice)
+            }
+        }
     }
 
     private fun detectTelevision(): Boolean {
@@ -281,24 +302,27 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        appPrefs.parseRequestedOverscan(intent)?.let { selectOverscanPreset(it) }
+        appPrefs.parseRequestedOverscan(intent)?.let { preset ->
+            tvOverscanPreset = preset
+            extraKeysBar.setOverscanPreset(preset)
+            applyRootPadding()
+        }
         appPrefs.parseRequestedBarVertical(intent)?.let { requestedVertical ->
-            appPrefs.saveBarVertical(requestedVertical)
+            useVerticalBar = requestedVertical
             applyBarLayout(vertical = requestedVertical, restoreBarFocus = extraKeysBar.hasFocus())
         }
-        val requestedBackend = appPrefs.parseRequestedBackend(intent)
+        val allowBackendExtra = callingPackage == null || callingPackage == packageName
+        val requestedBackend = if (allowBackendExtra) appPrefs.parseRequestedBackend(intent) else null
         val requestedMode = appPrefs.parseRequestedMode(intent)
         if (requestedBackend != null || requestedMode != null) {
             if (requestedMode != null) {
                 val bundledAvailable = resolveBundledHtopPath() != null
                 val effectiveMode = appPrefs.resolveMonitorMode(requestedMode, bundledAvailable)
                 monitorMode = effectiveMode
-                appPrefs.saveMonitorMode(effectiveMode)
                 extraKeysBar.setMonitorMode(effectiveMode, bundledAvailable)
             }
             if (requestedBackend != null) {
                 activeBackend = requestedBackend
-                appPrefs.saveBackend(requestedBackend)
                 extraKeysBar.setBackend(requestedBackend)
             }
             if (hasStartedOnce) {
@@ -324,7 +348,9 @@ class MainActivity : Activity() {
             lastCols = cols
             lastWidthPx = widthPx
             lastHeightPx = heightPx
-            if (!hasStartedOnce) {
+            if (waitingForGuideDismiss) {
+                // Defer initial session start until the first-use guide is dismissed.
+            } else if (!hasStartedOnce) {
                 hasStartedOnce = true
                 startSession(activeBackend)
             } else {
@@ -355,13 +381,19 @@ class MainActivity : Activity() {
 
         extraKeysBar.onToggleKeyboard = {
             terminalView.requestFocus()
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            val imeVisible = ViewCompat.getRootWindowInsets(rootLayout)
-                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            if (imeVisible) {
-                imm.hideSoftInputFromWindow(terminalView.windowToken, 0)
-            } else {
-                imm.showSoftInput(terminalView, InputMethodManager.SHOW_IMPLICIT)
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            if (imm != null) {
+                val imeVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    ViewCompat.getRootWindowInsets(rootLayout)
+                        ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                } else {
+                    lastInsetBottom > lastNavInsetBottom
+                }
+                if (imeVisible) {
+                    imm.hideSoftInputFromWindow(terminalView.windowToken, 0)
+                } else {
+                    imm.showSoftInput(terminalView, 0)
+                }
             }
         }
 
@@ -618,8 +650,13 @@ class MainActivity : Activity() {
         }
         guideDialog = FirstUseGuideDialog.show(this, isTvDevice) {
             guideDialog = null
+            waitingForGuideDismiss = false
             appPrefs.markFirstUseGuideSeen()
             syncDefaultFocus()
+            if (!hasStartedOnce && lastRows > 0 && lastCols > 0) {
+                hasStartedOnce = true
+                startSession(activeBackend)
+            }
         }
     }
 

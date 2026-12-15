@@ -92,7 +92,7 @@ object UiTheme {
         if (updateContentDescription) {
             view.contentDescription = text
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && allowLongPress) {
             view.tooltipText = text
             return
         }

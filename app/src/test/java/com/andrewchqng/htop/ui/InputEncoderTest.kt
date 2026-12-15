@@ -146,4 +146,51 @@ class InputEncoderTest {
             ascii(InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 0, ctrl = false, alt = false, shift = false, appCursorKeys = false)),
         )
     }
+
+    @Test
+    fun testCtrlBackspaceAndCtrlDigitFallback() {
+        assertArrayEquals(
+            byteArrayOf(0x08),
+            InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_DEL, 0, ctrl = true, alt = false, shift = false, appCursorKeys = false),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x1B, 0x08),
+            InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_DEL, 0, ctrl = true, alt = true, shift = false, appCursorKeys = false),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x00),
+            InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_2, 0, ctrl = true, alt = false, shift = false, appCursorKeys = false),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x1F),
+            InputEncoder.encodeKeyEvent(KeyEvent.KEYCODE_7, 0, ctrl = true, alt = false, shift = false, appCursorKeys = false),
+        )
+    }
+
+    @Test
+    fun testMouseX10OverflowAndModifiers() {
+        assertEquals(
+            null,
+            InputEncoder.encodeMouse(
+                button = 0,
+                col = 224,
+                row = 1,
+                pressed = true,
+                sgrMode = false,
+                mouseTrackingMode = 1000,
+            ),
+        )
+        assertArrayEquals(
+            "\u001B[<28;5;3M".toByteArray(StandardCharsets.US_ASCII),
+            InputEncoder.encodeMouse(
+                button = 0,
+                col = 5,
+                row = 3,
+                pressed = true,
+                sgrMode = true,
+                mouseTrackingMode = 1000,
+                modifiers = 4 or 8 or 16,
+            ),
+        )
+    }
 }

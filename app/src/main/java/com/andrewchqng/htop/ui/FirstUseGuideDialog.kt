@@ -117,18 +117,24 @@ object FirstUseGuideDialog {
         dialog.setContentView(card)
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
-            val widthPx = (activity.resources.displayMetrics.widthPixels * if (isTvDevice) 0.72f else 0.90f).toInt()
-            val maxHeightPx = (activity.resources.displayMetrics.heightPixels * 0.85f).toInt()
-            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
-            decorView.post {
-                if (decorView.height > maxHeightPx) {
-                    setLayout(widthPx, maxHeightPx)
-                }
-            }
         }
+        resize(activity, dialog, isTvDevice)
         dialog.setOnDismissListener { onDismiss() }
         dialog.show()
         gotItBtn.requestFocus()
         return dialog
+    }
+
+    fun resize(activity: Activity, dialog: Dialog, isTvDevice: Boolean) {
+        dialog.window?.apply {
+            val widthPx = (activity.resources.displayMetrics.widthPixels * if (isTvDevice) 0.72f else 0.90f).toInt()
+            val maxHeightPx = (activity.resources.displayMetrics.heightPixels * 0.85f).toInt()
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            decorView.post {
+                if (dialog.isShowing && decorView.height > maxHeightPx) {
+                    setLayout(widthPx, maxHeightPx)
+                }
+            }
+        }
     }
 }

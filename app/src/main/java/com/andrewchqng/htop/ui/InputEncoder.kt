@@ -115,7 +115,12 @@ object InputEncoder {
                 alt -> "\u001B\t"
                 else -> "\t"
             }
-            KeyEvent.KEYCODE_DEL -> return if (alt) byteArrayOf(0x1B, 0x7F) else byteArrayOf(0x7F)
+            KeyEvent.KEYCODE_DEL -> return when {
+                ctrl && alt -> byteArrayOf(0x1B, 0x08)
+                ctrl -> byteArrayOf(0x08)
+                alt -> byteArrayOf(0x1B, 0x7F)
+                else -> byteArrayOf(0x7F)
+            }
             KeyEvent.KEYCODE_SPACE -> when {
                 ctrl -> return if (alt) byteArrayOf(0x1B, 0x00) else byteArrayOf(0x00)
                 alt -> "\u001B "
@@ -175,6 +180,7 @@ object InputEncoder {
 
     private fun fallbackKeyCodeChar(keyCode: Int): Int? = when (keyCode) {
         in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> 'a'.code + (keyCode - KeyEvent.KEYCODE_A)
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> '0'.code + (keyCode - KeyEvent.KEYCODE_0)
         KeyEvent.KEYCODE_LEFT_BRACKET -> '['.code
         KeyEvent.KEYCODE_BACKSLASH -> '\\'.code
         KeyEvent.KEYCODE_RIGHT_BRACKET -> ']'.code
