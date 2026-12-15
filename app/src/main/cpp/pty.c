@@ -105,33 +105,66 @@ static int parse_nonneg_fd(const char *s) {
     return (int)val;
 }
 
+static unsigned short clamp_u16(jint v, unsigned short min_v, unsigned short fallback) {
+    if (v < (jint)min_v) {
+        return fallback;
+    }
+    if (v > (jint)USHRT_MAX) {
+        return USHRT_MAX;
+    }
+    return (unsigned short)v;
+}
+
 static void close_inherited_fds(void) {
+#ifdef __NR_close_range
+    if (syscall(__NR_close_range, 3U, ~0U, 0U) == 0) {
+        return;
+    }
+#endif
     int proc_fd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (proc_fd >= 0) {
         char buf[2048];
+        int fds[128];
         for (;;) {
-            long nread = syscall(__NR_getdents64, proc_fd, buf, (size_t)sizeof(buf));
-            if (nread <= 0) {
+            if (lseek(proc_fd, 0, SEEK_SET) < 0) {
                 break;
             }
-            for (long bpos = 0; bpos < nread;) {
-                unsigned short d_reclen = 0;
-                const size_t reclen_off = offsetof(struct linux_dirent64_compat, d_reclen);
-                const size_t name_off = offsetof(struct linux_dirent64_compat, d_name);
-                if (bpos + (long)(reclen_off + sizeof(d_reclen)) > nread) {
+            int closed_any = 0;
+            for (;;) {
+                long nread = syscall(__NR_getdents64, proc_fd, buf, (size_t)sizeof(buf));
+                if (nread <= 0) {
                     break;
                 }
-                memcpy(&d_reclen, buf + bpos + reclen_off, sizeof(d_reclen));
-                if (d_reclen < name_off + 1 || bpos + d_reclen > nread) {
+                int count = 0;
+                for (long bpos = 0; bpos < nread;) {
+                    unsigned short d_reclen = 0;
+                    const size_t reclen_off = offsetof(struct linux_dirent64_compat, d_reclen);
+                    const size_t name_off = offsetof(struct linux_dirent64_compat, d_name);
+                    if (bpos + (long)(reclen_off + sizeof(d_reclen)) > nread) {
+                        break;
+                    }
+                    memcpy(&d_reclen, buf + bpos + reclen_off, sizeof(d_reclen));
+                    if (d_reclen < name_off + 1 || bpos + d_reclen > nread) {
+                        break;
+                    }
+                    buf[bpos + d_reclen - 1] = '\0';
+                    const char *name = buf + bpos + name_off;
+                    int fd = parse_nonneg_fd(name);
+                    if (fd >= 3 && fd != proc_fd && count < (int)(sizeof(fds) / sizeof(fds[0]))) {
+                        fds[count++] = fd;
+                    }
+                    bpos += d_reclen;
+                }
+                for (int i = 0; i < count; i++) {
+                    close(fds[i]);
+                    closed_any = 1;
+                }
+                if (count == (int)(sizeof(fds) / sizeof(fds[0]))) {
                     break;
                 }
-                buf[bpos + d_reclen - 1] = '\0';
-                const char *name = buf + bpos + name_off;
-                int fd = parse_nonneg_fd(name);
-                if (fd >= 3 && fd != proc_fd) {
-                    close(fd);
-                }
-                bpos += d_reclen;
+            }
+            if (!closed_any) {
+                break;
             }
         }
         close(proc_fd);
@@ -203,10 +236,10 @@ Java_com_andrewchqng_htop_pty_PtyNative_openPty(
 
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
-    ws.ws_row = (unsigned short)(rows > 0 ? rows : 24);
-    ws.ws_col = (unsigned short)(cols > 0 ? cols : 80);
-    ws.ws_xpixel = (unsigned short)(xpixel > 0 ? xpixel : 0);
-    ws.ws_ypixel = (unsigned short)(ypixel > 0 ? ypixel : 0);
+    ws.ws_row = clamp_u16(rows, 1, 24);
+    ws.ws_col = clamp_u16(cols, 1, 80);
+    ws.ws_xpixel = clamp_u16(xpixel, 0, 0);
+    ws.ws_ypixel = clamp_u16(ypixel, 0, 0);
     ioctl(master_fd, TIOCSWINSZ, &ws);
 
     pid_t pid = fork();
@@ -298,19 +331,15 @@ Java_com_andrewchqng_htop_pty_PtyNative_setWindowSize(
     }
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
-    ws.ws_row = (unsigned short)(rows > 0 ? rows : 24);
-    ws.ws_col = (unsigned short)(cols > 0 ? cols : 80);
-    ws.ws_xpixel = (unsigned short)(xpixel > 0 ? xpixel : 0);
-    ws.ws_ypixel = (unsigned short)(ypixel > 0 ? ypixel : 0);
+    ws.ws_row = clamp_u16(rows, 1, 24);
+    ws.ws_col = clamp_u16(cols, 1, 80);
+    ws.ws_xpixel = clamp_u16(xpixel, 0, 0);
+    ws.ws_ypixel = clamp_u16(ypixel, 0, 0);
 
     if (ioctl(master_fd, TIOCSWINSZ, &ws) < 0) {
         return -errno;
     }
 
-    pid_t pgrp = tcgetpgrp(master_fd);
-    if (pgrp > 0) {
-        kill(-pgrp, SIGWINCH);
-    }
     return 0;
 }
 
@@ -397,6 +426,9 @@ Java_com_andrewchqng_htop_pty_PtyNative_writeFd(
                     continue;
                 }
                 return -errno;
+            }
+            if (w == 0) {
+                return -EIO;
             }
             chunk_written += (jint)w;
         }
@@ -488,6 +520,9 @@ Java_com_andrewchqng_htop_pty_PtyNative_bridgeFd(
                     continue;
                 }
                 return -errno;
+            }
+            if (w == 0) {
+                return -EIO;
             }
             off += w;
         }
@@ -649,6 +684,9 @@ Java_com_andrewchqng_htop_pty_PtyNative_bridgeFdInterruptible(
                     continue;
                 }
                 return -errno;
+            }
+            if (w == 0) {
+                return -EIO;
             }
             off += w;
         }

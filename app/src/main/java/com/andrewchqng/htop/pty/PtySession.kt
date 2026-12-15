@@ -168,6 +168,19 @@ class PtySession(
             PtyNative.sendSignal(pid, PtyNative.SIGHUP)
             PtyNative.sendSignal(pid, PtyNative.SIGTERM)
             PtyNative.sendSignal(pid, PtyNative.SIGCONT)
+            Thread({
+                try {
+                    Thread.sleep(300)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                if (childPid.get() == pid && !exitReported.get()) {
+                    PtyNative.sendSignal(pid, PtyNative.SIGKILL)
+                }
+            }, "htop-pty-kill").apply {
+                isDaemon = true
+                start()
+            }
         }
         writer.shutdownNow()
         releaseFdUser()

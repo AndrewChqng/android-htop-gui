@@ -32,6 +32,8 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         val fdUsers = AtomicInteger(1)
         val fdLock = ReentrantReadWriteLock()
 
+        val exited = AtomicBoolean(false)
+
         fun addFdUser() {
             fdUsers.incrementAndGet()
         }
@@ -66,12 +68,26 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
                 PtyNative.sendSignal(pid, PtyNative.SIGHUP)
                 PtyNative.sendSignal(pid, PtyNative.SIGTERM)
                 PtyNative.sendSignal(pid, PtyNative.SIGCONT)
+                Thread({
+                    try {
+                        Thread.sleep(300)
+                    } catch (_: InterruptedException) {
+                        return@Thread
+                    }
+                    if (!exited.get()) {
+                        PtyNative.sendSignal(pid, PtyNative.SIGKILL)
+                    }
+                }, "htop-shz-kill").apply {
+                    isDaemon = true
+                    start()
+                }
             }
             releaseFdUser()
         }
     }
 
     private val nativeLibDir: String?
+    @Volatile
     private var activeSession: SessionHandle? = null
     private var activeCallbackBinder: IBinder? = null
     private var activeDeathRecipient: IBinder.DeathRecipient? = null
@@ -190,6 +206,7 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
 
         Thread({
             val status = PtyNative.waitFor(handle.pid)
+            handle.exited.set(true)
             try {
                 outBridge.join(150)
             } catch (_: InterruptedException) {

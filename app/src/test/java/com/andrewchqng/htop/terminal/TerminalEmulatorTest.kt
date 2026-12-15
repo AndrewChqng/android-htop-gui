@@ -226,4 +226,24 @@ class TerminalEmulatorTest {
         feed(emu, "\u001B]0;title\u0018A\u001BPdcs\u001AB")
         assertEquals("helloAB", emu.buffer.rowText(0))
     }
+
+    @Test
+    fun testUtf8Continuation0x9CInsideOscAndDcsDoesNotLeak() {
+        val emu = TerminalEmulator(4, 20)
+        // ✓ is U+2713 -> UTF-8 E2 9C 93 (contains 0x9C)
+        feed(emu, "\u001B]0;ok ✓ title\u0007A")
+        feed(emu, "\u001BPdcs ✓\u001B\\B")
+        assertEquals("AB", emu.buffer.rowText(0))
+    }
+
+    @Test
+    fun testWideCharDeleteCharsAndClearRangeResetAttrs() {
+        val buf = TerminalBuffer(2, 10)
+        buf.setWideCell(0, 0, '中'.code, 1, 0, TerminalBuffer.ATTR_UNDERLINE)
+        buf.setCell(0, 2, 'x'.code, 1, 0, 0)
+        // Deleting starting at col 1 (the WIDE_CONTINUATION half) must clear col 0 and its attrs
+        buf.deleteChars(0, 1, 1)
+        assertEquals(' '.code, buf.active.chars[0])
+        assertEquals(0, buf.active.attrs[0])
+    }
 }

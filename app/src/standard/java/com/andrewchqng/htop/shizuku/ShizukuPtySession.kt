@@ -12,8 +12,10 @@ import com.andrewchqng.htop.pty.PtyNative
 import com.andrewchqng.htop.pty.QueuedFdWriter
 import com.andrewchqng.htop.pty.TerminalSession
 import rikka.shizuku.Shizuku
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -30,6 +32,7 @@ class ShizukuPtySession(
 
     private val appContext = context.applicationContext
     private val closed = AtomicBoolean(false)
+    private val localFdsClosed = AtomicBoolean(false)
     private val exitReported = AtomicBoolean(false)
     private val sizeLock = Any()
     private val pauseLock = Object()
@@ -54,6 +57,10 @@ class ShizukuPtySession(
     private val aidlCallback = object : IShizukuPtyCallback.Stub() {
         override fun onExit(exitCode: Int) {
             ipcExecutor.execute {
+                synchronized(pauseLock) {
+                    paused = false
+                    pauseLock.notifyAll()
+                }
                 val reader = readerThread
                 if (reader != null && reader.isAlive) {
                     try {
@@ -269,6 +276,9 @@ class ShizukuPtySession(
     }
 
     private fun closeLocalFds() {
+        if (!localFdsClosed.compareAndSet(false, true)) {
+            return
+        }
         synchronized(pauseLock) {
             paused = false
             pauseLock.notifyAll()
@@ -308,14 +318,16 @@ class ShizukuPtySession(
         private const val TAG = "ShizukuPtySession"
         private const val BIND_TIMEOUT_MS = 5000L
 
-        private val ipcExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "htop-shizuku-ipc").apply { isDaemon = true }
-        }
+        private val ipcExecutor: ScheduledExecutorService =
+            Executors.newSingleThreadScheduledExecutor { runnable ->
+                Thread(runnable, "htop-shizuku-ipc").apply { isDaemon = true }
+            }
 
         private var activeSession: ShizukuPtySession? = null
         private var sharedService: IShizukuPtyService? = null
         private var bindingInProgress = false
         private var bindStartedMs = 0L
+        private var bindTimeoutFuture: ScheduledFuture<*>? = null
 
         @Volatile
         private var cachedArgs: Shizuku.UserServiceArgs? = null
@@ -324,6 +336,8 @@ class ShizukuPtySession(
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 val svc = IShizukuPtyService.Stub.asInterface(binder)
                 ipcExecutor.execute {
+                    bindTimeoutFuture?.cancel(false)
+                    bindTimeoutFuture = null
                     bindingInProgress = false
                     sharedService = svc
                     val session = activeSession
@@ -339,6 +353,8 @@ class ShizukuPtySession(
 
             override fun onServiceDisconnected(name: ComponentName) {
                 ipcExecutor.execute {
+                    bindTimeoutFuture?.cancel(false)
+                    bindTimeoutFuture = null
                     bindingInProgress = false
                     sharedService = null
                     activeSession?.let { s ->
@@ -354,7 +370,7 @@ class ShizukuPtySession(
             val serviceVersion = runCatching {
                 val pkgInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
                 PackageInfoCompat.getLongVersionCode(pkgInfo).toInt()
-            }.getOrElse { 7 }
+            }.getOrElse { 11 }
             return Shizuku.UserServiceArgs(
                 ComponentName(appContext, ShizukuPtyService::class.java),
             )
@@ -383,10 +399,22 @@ class ShizukuPtySession(
                 if (!bindingInProgress) {
                     bindingInProgress = true
                     bindStartedMs = now
+                    bindTimeoutFuture?.cancel(false)
+                    bindTimeoutFuture = ipcExecutor.schedule({
+                        if (bindingInProgress && activeSession === session && sharedService == null) {
+                            Log.w(TAG, "Shizuku UserService bind timed out")
+                            bindingInProgress = false
+                            bindTimeoutFuture = null
+                            runCatching { Shizuku.unbindUserService(args, sharedConnection, false) }
+                            session.reportExitOnce(-1)
+                        }
+                    }, BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                     try {
                         Shizuku.bindUserService(args, sharedConnection)
                     } catch (t: Throwable) {
                         Log.e(TAG, "Shizuku.bindUserService failed", t)
+                        bindTimeoutFuture?.cancel(false)
+                        bindTimeoutFuture = null
                         bindingInProgress = false
                         session.reportExitOnce(-1)
                     }
@@ -401,6 +429,8 @@ class ShizukuPtySession(
                 activeSession = null
                 val svc = sharedService
                 sharedService = null
+                bindTimeoutFuture?.cancel(false)
+                bindTimeoutFuture = null
                 bindingInProgress = false
                 runCatching { svc?.stopSession() }
                 runCatching { Shizuku.unbindUserService(args, sharedConnection, true) }

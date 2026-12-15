@@ -285,8 +285,12 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         // Clean up any orphaned half of an existing wide character
         if (active.chars[idx] == WIDE_CONTINUATION && col > 0) {
             active.chars[idx - 1] = ' '.code
+            active.fg[idx - 1] = 0
+            active.attrs[idx - 1] = 0
         } else if (col + 1 < cols && active.chars[idx + 1] == WIDE_CONTINUATION) {
             active.chars[idx + 1] = ' '.code
+            active.fg[idx + 1] = 0
+            active.attrs[idx + 1] = 0
         }
         active.chars[idx] = codePoint
         active.fg[idx] = fg
@@ -322,9 +326,13 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         val rowOff = row * cols
         if (start > 0 && active.chars[rowOff + start] == WIDE_CONTINUATION) {
             active.chars[rowOff + start - 1] = ' '.code
+            active.fg[rowOff + start - 1] = 0
+            active.attrs[rowOff + start - 1] = 0
         }
         if (end < cols && active.chars[rowOff + end] == WIDE_CONTINUATION) {
             active.chars[rowOff + end] = ' '.code
+            active.fg[rowOff + end] = 0
+            active.attrs[rowOff + end] = 0
         }
         active.chars.fill(' '.code, rowOff + start, rowOff + end)
         active.fg.fill(0, rowOff + start, rowOff + end)
@@ -394,6 +402,12 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         }
         val n = count.coerceIn(1, cols - col)
         val rowOff = row * cols
+        if (col > 0 && active.chars[rowOff + col] == WIDE_CONTINUATION) {
+            active.chars[rowOff + col - 1] = ' '.code
+            active.fg[rowOff + col - 1] = 0
+            active.bg[rowOff + col - 1] = fillBg
+            active.attrs[rowOff + col - 1] = 0
+        }
         val moveCount = cols - col - n
         val splitRightEdge = moveCount > 0 && active.chars[rowOff + col + moveCount] == WIDE_CONTINUATION
         if (moveCount > 0) {
@@ -416,6 +430,12 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         }
         val n = count.coerceIn(1, cols - col)
         val rowOff = row * cols
+        if (col > 0 && active.chars[rowOff + col] == WIDE_CONTINUATION) {
+            active.chars[rowOff + col - 1] = ' '.code
+            active.fg[rowOff + col - 1] = 0
+            active.bg[rowOff + col - 1] = fillBg
+            active.attrs[rowOff + col - 1] = 0
+        }
         val moveCount = cols - col - n
         if (moveCount > 0) {
             val srcStart = rowOff + col + n

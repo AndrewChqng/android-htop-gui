@@ -8,6 +8,7 @@ object PtyNative {
     private const val TAG = "PtyNative"
 
     const val SIGHUP = 1
+    const val SIGKILL = 9
     const val SIGTERM = 15
     const val SIGCONT = 18
     const val SIGSTOP = 19

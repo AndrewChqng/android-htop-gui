@@ -84,7 +84,7 @@ class TerminalEmulator(
         when (state) {
             State.OSC_STRING -> {
                 when (b) {
-                    0x07, 0x18, 0x1A, 0x9C -> state = State.GROUND
+                    0x07, 0x18, 0x1A -> state = State.GROUND
                     0x1B -> state = State.OSC_ESCAPE
                 }
                 return
@@ -103,7 +103,7 @@ class TerminalEmulator(
             State.STRING_IGNORE -> {
                 when (b) {
                     0x1B -> state = State.STRING_ESCAPE
-                    0x18, 0x1A, 0x9C -> state = State.GROUND
+                    0x18, 0x1A -> state = State.GROUND
                 }
                 return
             }
