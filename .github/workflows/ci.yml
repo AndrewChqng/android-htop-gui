@@ -77,20 +77,10 @@ jobs:
             echo "ERROR: Found post-API-24 Bionic symbol dependency in standard libhtoppty.so" >&2
             exit 1
           fi
-          check_16kb_align() {
-            "$READELF" -l "$1" | awk '
-              $1 == "LOAD" {
-                found = 1
-                align = strtonum($NF)
-                if (align < 16384 || (align % 16384) != 0) bad = 1
-              }
-              END { exit (found && !bad) ? 0 : 1 }
-            '
-          }
           for abi in arm64-v8a x86_64; do
-            check_16kb_align "app/src/main/jniLibs/$abi/libhtop_bundled.so"
+            bash scripts/verify-elf.sh "$READELF" "app/src/main/jniLibs/$abi/libhtop_bundled.so"
             for lib in app/build/intermediates/merged_native_libs/*Release/merge*ReleaseNativeLibs/out/lib/"$abi"/libhtoppty.so; do
-              check_16kb_align "$lib"
+              bash scripts/verify-elf.sh "$READELF" "$lib"
             done
           done
           if strings app/src/main/jniLibs/*/libhtop_bundled.so | grep -q "/home/"; then

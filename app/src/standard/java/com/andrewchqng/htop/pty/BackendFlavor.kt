@@ -38,7 +38,7 @@ object BackendFlavor {
 
     fun configPaths(filesDir: File, backend: ExecutionBackend): Pair<String, String> =
         if (backend == ExecutionBackend.SHIZUKU) {
-            "/data/local/tmp/.android-htop-shizuku-config" to "/data/local/tmp"
+            "/data/local/tmp/.android-htop-shizuku/config" to "/data/local/tmp/.android-htop-shizuku/home"
         } else {
             BackendFlavorCommon.appConfigPaths(filesDir)
         }

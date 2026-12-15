@@ -243,4 +243,17 @@ class HtopCommandBuilderTest {
         assertEquals("/tmp/cfg", map["XDG_CONFIG_HOME"])
         assertTrue(map["PATH"]!!.contains("/product/bin"))
     }
+
+    @Test
+    fun testRootHtopExcludesTmpAndTermux() {
+        val cmd = HtopCommandBuilder.buildCommand(
+            mode = MonitorMode.HTOP,
+            asRoot = true,
+            configDir = "/tmp/cfg",
+            homeDir = "/tmp/home",
+        )
+        assertFalse(cmd.contains("/data/local/tmp/htop"))
+        assertFalse(cmd.contains("LD_LIBRARY_PATH"))
+        assertTrue(cmd.contains("/system/bin/htop"))
+    }
 }

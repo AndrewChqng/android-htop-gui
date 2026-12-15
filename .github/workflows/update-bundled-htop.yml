@@ -39,6 +39,7 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_HTOP_VERSION: ${{ inputs.htop_version }}
         run: |
           git -C third_party/android-htop fetch origin main
           git -C third_party/android-htop checkout origin/main
@@ -47,7 +48,7 @@ jobs:
           old_sub="$(sed -n 's/^submodule_commit=//p' third_party/VERSIONS.txt 2>/dev/null || true)"
           old_htop="$(sed -n 's/^htop=//p' third_party/VERSIONS.txt 2>/dev/null || true)"
 
-          latest_htop="${{ inputs.htop_version }}"
+          latest_htop="$INPUT_HTOP_VERSION"
           if [ -z "$latest_htop" ]; then
             latest_htop="$(gh api repos/htop-dev/htop/releases/latest --jq .tag_name)"
             if [ -z "$latest_htop" ] || [ "$latest_htop" = "null" ]; then
@@ -117,14 +118,7 @@ jobs:
             exit 1
           fi
           for abi in arm64-v8a x86_64; do
-            "$READELF" -l "app/src/main/jniLibs/$abi/libhtop_bundled.so" | awk '
-              $1 == "LOAD" {
-                found = 1
-                align = strtonum($NF)
-                if (align < 16384 || (align % 16384) != 0) bad = 1
-              }
-              END { exit (found && !bad) ? 0 : 1 }
-            '
+            bash scripts/verify-elf.sh "$READELF" "app/src/main/jniLibs/$abi/libhtop_bundled.so"
           done
           if strings app/src/main/jniLibs/*/libhtop_bundled.so | grep -q "/home/"; then
             echo "ERROR: Found unmapped /home/ path in libhtop_bundled.so" >&2

@@ -13,6 +13,7 @@ app/src/main/jniLibs/
 *.apk
 *.apks
 *.aab
+.build-outputs/
 *.ap_
 *.dex
 .DS_Store
