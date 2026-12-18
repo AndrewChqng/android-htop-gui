@@ -1,0 +1,3 @@
+- Auto-fallback to non-root bundled htop on first launch when root or system htop is unavailable, with a dismissible Android 10+ sandbox notice and 1-tap Shizuku switch
+- Add 1-tap Copy debug info button in the quick-start guide for easier bug reports
+- Reproducible CI releases: strip ELF build-IDs/timestamps and verify 16 KB LOAD, GNU_RELRO, and zipalign -P 16
