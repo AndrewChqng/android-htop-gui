@@ -19,7 +19,7 @@ jobs:
       TZ: UTC
     steps:
       - name: Checkout repository and submodule
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -29,14 +29,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends ncurses-bin ncurses-term xz-utils file binutils
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
           cache: gradle
 
       - name: Cache Android NDK and CMake
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
