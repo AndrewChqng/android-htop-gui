@@ -3,8 +3,8 @@ project(htoppty C)
 
 add_library(htoppty SHARED pty.c)
 
-target_compile_options(htoppty PRIVATE -Wall -Wextra -Werror=implicit-function-declaration -O2 "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.")
-target_link_options(htoppty PRIVATE -Wl,-z,max-page-size=16384)
+target_compile_options(htoppty PRIVATE -Wall -Wextra -Werror=implicit-function-declaration -O2 "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=." "-fdebug-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.")
+target_link_options(htoppty PRIVATE -Wl,-z,max-page-size=16384 -Wl,--build-id=none)
 
 find_library(log-lib log)
 target_link_libraries(htoppty ${log-lib})

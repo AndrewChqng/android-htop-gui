@@ -57,6 +57,9 @@ export ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
 export API="${API:-21}"
 export WORK="$WORK_DIR"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
+export ZERO_AR_DATE=1
+export LC_ALL=C
+export TZ=UTC
 
 PINNED_NCURSES_VERSION=""
 PINNED_NCURSES_SHA256=""
@@ -185,6 +188,7 @@ EOF
 CONFIG_SITE_FILE="$WORK_DIR/config.site"
 cat > "$CONFIG_SITE_FILE" <<EOF
 CFLAGS="\${CFLAGS:-} -isystem $COMPAT_INC_DIR -ffile-prefix-map=$WORK_DIR=/build -fdebug-prefix-map=$WORK_DIR=/build"
+LDFLAGS="\${LDFLAGS:-} -Wl,--build-id=none"
 if [ "\${PACKAGE_NAME:-}" = "htop" ]; then
   enable_affinity=yes
 fi
@@ -297,9 +301,20 @@ elif command -v readelf >/dev/null 2>&1; then
   READELF="$(command -v readelf)"
 fi
 
+STRIP_BIN=""
+if [ -n "${ANDROID_NDK_HOME:-}" ] && [ -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]; then
+  STRIP_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+elif command -v llvm-strip >/dev/null 2>&1; then
+  STRIP_BIN="$(command -v llvm-strip)"
+fi
+
 for abi in $ABIS; do
   bin="$SUBMODULE_DIR/dist/$abi/htop"
   [ -f "$bin" ] || { echo "Missing built binary: $bin" >&2; exit 1; }
+
+  if [ -n "$STRIP_BIN" ]; then
+    "$STRIP_BIN" --strip-all --remove-section=.comment --remove-section=.note.gnu.build-id "$bin"
+  fi
 
   if [ -n "$READELF" ]; then
     case "$abi" in
@@ -314,6 +329,7 @@ for abi in $ABIS; do
 
   mkdir -p "$JNI_TARGET_DIR/$abi"
   install -m 755 "$bin" "$JNI_TARGET_DIR/$abi/libhtop_bundled.so"
+  touch -d "@$SOURCE_DATE_EPOCH" "$JNI_TARGET_DIR/$abi/libhtop_bundled.so"
 done
 
 SUBMODULE_COMMIT="$(git -C "$SUBMODULE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"

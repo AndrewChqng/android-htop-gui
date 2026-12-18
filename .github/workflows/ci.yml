@@ -10,10 +10,13 @@ permissions:
 
 jobs:
   build-and-verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       NDK_VERSION: "28.2.13676358"
       CMAKE_VERSION: "3.22.1"
+      SOURCE_DATE_EPOCH: "315532800"
+      LC_ALL: C
+      TZ: UTC
     steps:
       - name: Checkout repository and submodule
         uses: actions/checkout@v4
@@ -85,6 +88,12 @@ jobs:
           done
           if strings app/src/main/jniLibs/*/libhtop_bundled.so | grep -q "/home/"; then
             echo "ERROR: Found unmapped /home/ path in libhtop_bundled.so" >&2
+            exit 1
+          fi
+          if "$READELF" -n app/src/main/jniLibs/*/libhtop_bundled.so \
+              app/build/intermediates/stripped_native_libs/*Release/strip*ReleaseDebugSymbols/out/lib/*/libhtoppty.so \
+              | grep -q "NT_GNU_BUILD_ID"; then
+            echo "ERROR: Found non-deterministic NT_GNU_BUILD_ID note in native libs" >&2
             exit 1
           fi
           echo "All ELF and reproducibility checks passed."
