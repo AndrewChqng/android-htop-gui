@@ -370,7 +370,9 @@ class ShizukuPtySession(
             val serviceVersion = runCatching {
                 val pkgInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
                 PackageInfoCompat.getLongVersionCode(pkgInfo).toInt()
-            }.getOrElse { 12 }
+            }.getOrElse {
+                appContext.resources.getInteger(com.andrewchqng.htop.R.integer.app_version_code)
+            }
             return Shizuku.UserServiceArgs(
                 ComponentName(appContext, ShizukuPtyService::class.java),
             )

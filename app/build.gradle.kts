@@ -16,12 +16,15 @@ android {
     compileSdk = 37
     ndkVersion = "28.2.13676358"
 
+    val baseVersionCode = 13
+
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 37
-        versionCode = 12
-        versionName = "1.5.4"
+        versionCode = baseVersionCode * 10 + 2
+        versionName = "1.5.5"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     flavorDimensions += "distribution"
@@ -30,11 +33,15 @@ android {
             dimension = "distribution"
             isDefault = true
             minSdk = 24
+            versionCode = baseVersionCode * 10 + 2
+            resValue("integer", "app_version_code", (baseVersionCode * 10 + 2).toString())
             proguardFile("src/standard/proguard-rules.pro")
         }
         create("legacy") {
             dimension = "distribution"
             minSdk = 21
+            versionCode = baseVersionCode * 10 + 1
+            resValue("integer", "app_version_code", (baseVersionCode * 10 + 1).toString())
             versionNameSuffix = "-legacy"
         }
     }
@@ -106,6 +113,7 @@ android {
     }
 
     packaging {
+        // Required so libhtop_bundled.so is extracted to nativeLibraryDir and executable via execve().
         jniLibs.useLegacyPackaging = true
     }
 
@@ -131,6 +139,7 @@ android {
 
     buildFeatures {
         aidl = true
+        resValues = true
     }
 
     compileOptions {
@@ -330,4 +339,7 @@ dependencies {
     "standardImplementation"("dev.rikka.shizuku:provider:13.1.5")
     "legacyImplementation"("androidx.core:core-ktx:1.15.0")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

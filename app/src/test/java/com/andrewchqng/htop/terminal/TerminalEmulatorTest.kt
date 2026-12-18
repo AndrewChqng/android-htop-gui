@@ -246,4 +246,14 @@ class TerminalEmulatorTest {
         assertEquals(' '.code, buf.active.chars[0])
         assertEquals(0, buf.active.attrs[0])
     }
+
+    @Test
+    fun testRowTextSkipsWideContinuationAndTrimsTrailingSpaces() {
+        val buf = TerminalBuffer(12, 2)
+        buf.setWideCell(0, 0, '中'.code, 0, 0, 0)
+        buf.setCell(0, 2, '1'.code, 0, 0, 0)
+        buf.setCell(0, 3, '2'.code, 0, 0, 0)
+        assertEquals("中12", buf.rowText(0))
+        assertEquals("", buf.rowText(1))
+    }
 }

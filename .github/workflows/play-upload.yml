@@ -1,0 +1,104 @@
+name: Play Store Upload (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_run_id:
+        description: "Release workflow run ID containing the play-store-aab artifact"
+        required: true
+        type: string
+      track:
+        description: "Google Play track"
+        required: true
+        default: "alpha"
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      release_status:
+        description: "Play Console release status (draft recommended for first upload)"
+        required: true
+        default: "draft"
+        type: choice
+        options:
+          - draft
+          - completed
+      sync_metadata:
+        description: "Also upload Fastlane text metadata, images, and screenshots"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upload-play:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Install Fastlane
+        run: gem install fastlane --no-document
+
+      - name: Download multi-AAB artifact from Release run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+        run: |
+          mkdir -p play-aabs
+          gh run download "$RELEASE_RUN_ID" -n play-store-aab -D play-aabs
+          ls -lh play-aabs
+          [ -f play-aabs/app-standard-release.aab ] || { echo "ERROR: missing app-standard-release.aab" >&2; exit 1; }
+          [ -f play-aabs/app-legacy-release.aab ] || { echo "ERROR: missing app-legacy-release.aab" >&2; exit 1; }
+
+      - name: Decode Play Console service account key
+        id: sa
+        env:
+          SA_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$SA_JSON" ]; then
+            echo "ERROR: PLAY_STORE_SERVICE_ACCOUNT_JSON secret is not configured." >&2
+            exit 1
+          fi
+          key_path="$RUNNER_TEMP/play-sa.json"
+          printf '%s' "$SA_JSON" > "$key_path"
+          chmod 600 "$key_path"
+          echo "path=$key_path" >> "$GITHUB_OUTPUT"
+
+      - name: Upload multi-AABs via Fastlane supply
+        env:
+          SA_KEY_PATH: ${{ steps.sa.outputs.path }}
+          PLAY_TRACK: ${{ inputs.track }}
+          PLAY_STATUS: ${{ inputs.release_status }}
+          SYNC_METADATA: ${{ inputs.sync_metadata }}
+        run: |
+          skip_flag="true"
+          if [ "$SYNC_METADATA" = "true" ]; then
+            skip_flag="false"
+          fi
+          fastlane supply \
+            --package_name com.andrewchqng.htop \
+            --json_key "$SA_KEY_PATH" \
+            --track "$PLAY_TRACK" \
+            --release_status "$PLAY_STATUS" \
+            --aab_paths "play-aabs/app-legacy-release.aab,play-aabs/app-standard-release.aab" \
+            --metadata_path fastlane/metadata/android \
+            --skip_upload_apk true \
+            --skip_upload_metadata "$skip_flag" \
+            --skip_upload_images "$skip_flag" \
+            --skip_upload_screenshots "$skip_flag" \
+            --skip_upload_changelogs false
+
+      - name: Clean up service account key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/play-sa.json"

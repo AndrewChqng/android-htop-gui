@@ -34,6 +34,7 @@ import androidx.core.view.isVisible
 import com.andrewchqng.htop.pty.BackendFlavor
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.MonitorMode
+import com.andrewchqng.htop.pty.SessionAutoFallbackPolicy
 import com.andrewchqng.htop.pty.SessionExitGuidance
 import com.andrewchqng.htop.pty.TerminalSessionController
 import com.andrewchqng.htop.ui.ExitBannerView
@@ -360,6 +361,12 @@ class MainActivity : Activity() {
             appPrefs.saveFontSizeSp(newSize)
         }
 
+        terminalView.onCopyLine = { line ->
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("htop line", line))
+            Toast.makeText(this, R.string.toast_copied_line, Toast.LENGTH_SHORT).show()
+        }
+
         terminalView.onGridSizeChanged = { rows, cols, widthPx, heightPx ->
             lastRows = rows
             lastCols = cols
@@ -662,31 +669,24 @@ class MainActivity : Activity() {
         backend: ExecutionBackend,
         exitCode: Int,
     ): Boolean {
-        val kind = SessionExitGuidance.classify(mode, backend, exitCode)
-        if (autoFallbackRootRemaining && backend == ExecutionBackend.ROOT &&
-            kind == SessionExitGuidance.Kind.ROOT_LAUNCH_FAILED
-        ) {
+        val decision = SessionAutoFallbackPolicy.decide(
+            mode = mode,
+            backend = backend,
+            exitCode = exitCode,
+            autoFallbackRootRemaining = autoFallbackRootRemaining,
+            autoFallbackModeRemaining = autoFallbackModeRemaining,
+            bundledAvailable = resolveBundledHtopPath() != null,
+        ) ?: return false
+        if (decision.consumedRootFallback) {
             autoFallbackRootRemaining = false
-            val bundledAvailable = resolveBundledHtopPath() != null
-            if (autoFallbackModeRemaining && mode == MonitorMode.HTOP && bundledAvailable) {
-                autoFallbackModeRemaining = false
-                monitorMode = MonitorMode.BUNDLED_HTOP
-                extraKeysBar.setMonitorMode(monitorMode, true)
-            }
-            startSession(ExecutionBackend.NON_ROOT)
-            return true
         }
-        if (autoFallbackModeRemaining && mode == MonitorMode.HTOP &&
-            kind == SessionExitGuidance.Kind.SYSTEM_HTOP_MISSING &&
-            resolveBundledHtopPath() != null
-        ) {
+        if (decision.consumedModeFallback) {
             autoFallbackModeRemaining = false
-            monitorMode = MonitorMode.BUNDLED_HTOP
+            monitorMode = decision.nextMode
             extraKeysBar.setMonitorMode(monitorMode, true)
-            startSession(backend)
-            return true
         }
-        return false
+        startSession(decision.nextBackend)
+        return true
     }
 
     private fun buildSandboxNoticeBar(): LinearLayout {

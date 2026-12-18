@@ -26,7 +26,7 @@ jobs:
       TZ: UTC
     steps:
       - name: Checkout repository and submodule
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           submodules: true
@@ -37,14 +37,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends ncurses-bin ncurses-term xz-utils file binutils
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: "21"
           cache: gradle
 
       - name: Cache Android NDK and CMake
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
@@ -98,6 +98,7 @@ jobs:
             lintLegacyDebug \
             assembleRelease \
             bundleStandardRelease \
+            bundleLegacyRelease \
             --console=plain
 
       - name: Clean up signing keystore
@@ -140,6 +141,24 @@ jobs:
           for apk in app/build/outputs/apk/standard/release/*.apk app/build/outputs/apk/legacy/release/*.apk; do
             "$ZIPALIGN" -c -P 16 4 "$apk"
           done
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          NS = "{http://schemas.android.com/apk/res/android}"
+          def inspect(flavor, cap):
+              aab = pathlib.Path(f"app/build/outputs/bundle/{flavor}Release/app-{flavor}-release.aab")
+              assert aab.is_file() and aab.stat().st_size > 0, f"Missing AAB: {aab}"
+              manifest = pathlib.Path(f"app/build/intermediates/merged_manifest/{flavor}Release/process{cap}ReleaseMainManifest/AndroidManifest.xml")
+              root = ET.parse(manifest).getroot()
+              vc = int(root.attrib[f"{NS}versionCode"])
+              min_sdk = int(root.find("uses-sdk").attrib[f"{NS}minSdkVersion"])
+              return vc, min_sdk
+          leg_vc, leg_sdk = inspect("legacy", "Legacy")
+          std_vc, std_sdk = inspect("standard", "Standard")
+          assert leg_sdk == 21, f"Expected legacy minSdk 21, got {leg_sdk}"
+          assert std_sdk == 24, f"Expected standard minSdk 24, got {std_sdk}"
+          assert leg_vc < std_vc, f"Expected legacy versionCode ({leg_vc}) < standard ({std_vc})"
+          print(f"Verified multi-AAB: legacy(minSdk={leg_sdk}, vc={leg_vc}) < standard(minSdk={std_sdk}, vc={std_vc})")
+          PY
 
       - name: Stage release artifacts and checksums
         run: |
@@ -149,11 +168,13 @@ jobs:
           (cd dist-release && sha256sum *.apk > SHA256SUMS.txt)
           cat dist-release/SHA256SUMS.txt
 
-      - name: Upload Play Store AAB as workflow artifact
-        uses: actions/upload-artifact@v7
+      - name: Upload Play Store AABs as workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: play-store-aab
-          path: app/build/outputs/bundle/standardRelease/app-standard-release.aab
+          path: |
+            app/build/outputs/bundle/standardRelease/app-standard-release.aab
+            app/build/outputs/bundle/legacyRelease/app-legacy-release.aab
           if-no-files-found: error
 
       - name: Publish GitHub Release assets
@@ -161,8 +182,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          std_vc="$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("app/build/intermediates/merged_manifest/standardRelease/processStandardReleaseMainManifest/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionCode"])')"
+          changelog="fastlane/metadata/android/en-US/changelogs/${std_vc}.txt"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist-release/*.apk dist-release/SHA256SUMS.txt --clobber
+          elif [ -f "$changelog" ]; then
+            gh release create "$RELEASE_TAG" dist-release/*.apk dist-release/SHA256SUMS.txt \
+              --title "$RELEASE_TAG" \
+              --notes-file "$changelog"
           else
             gh release create "$RELEASE_TAG" dist-release/*.apk dist-release/SHA256SUMS.txt \
               --title "$RELEASE_TAG" \

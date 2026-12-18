@@ -195,12 +195,12 @@ adb install -r app/build/outputs/apk/standard/debug/app-standard-arm64-v8a-debug
 ./gradlew assembleDebug
 ```
 
-### Release Signing
+### Release Signing & Play Store Multi-AAB
 
-`standard` release builds use APK Signature Scheme v2/v3 (PKCS12, RSA 4096-bit) and `legacy` release builds add v1 JAR signing for Android 5.0–6.0 compatibility (`isMinifyEnabled = true`, `isShrinkResources = true`, no Google dependency metadata blobs). Copy [`keystore.properties.example`](keystore.properties.example) to a gitignored `keystore.properties` file or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, then run:
+`standard` release builds use APK Signature Scheme v2/v3 (PKCS12, RSA 4096-bit) and `legacy` release builds add v1 JAR signing for Android 5.0–6.0 compatibility (`isMinifyEnabled = true`, `isShrinkResources = true`, no Google dependency metadata blobs). Play Store releases ship both `standard` (`minSdk = 24`, `versionCode = base * 10 + 2`) and `legacy` (`minSdk = 21`, `versionCode = base * 10 + 1`) AABs so Play serves `standard` to Android 7.0+ and `legacy` to Android 5.0–6.0. Copy [`keystore.properties.example`](keystore.properties.example) to a gitignored `keystore.properties` file or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, then run:
 
 ```bash
-./gradlew testDebugUnitTest assembleRelease
+./gradlew testDebugUnitTest assembleRelease bundleStandardRelease bundleLegacyRelease
 ```
 
 ---

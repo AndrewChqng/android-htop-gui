@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.text.InputType
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -51,6 +52,7 @@ class TerminalView @JvmOverloads constructor(
     var onGridSizeChanged: ((rows: Int, cols: Int, widthPx: Int, heightPx: Int) -> Unit)? = null
     var onFontSizeChanged: ((Float) -> Unit)? = null
     var onToggleToolbarFocus: (() -> Unit)? = null
+    var onCopyLine: ((String) -> Unit)? = null
     var modifierDelegate: ModifierDelegate? = null
 
     private val normalTypeface = Typeface.MONOSPACE
@@ -119,10 +121,22 @@ class TerminalView @JvmOverloads constructor(
     private var accumDx = 0f
     private var touchMoved = false
     private var multiTouchUsed = false
+    private var longPressTriggered = false
+    private var longPressRow = 0
     private var activeMouseButton = -1
     private var activeMouseDown = false
     private var isScaling = false
     private val pendingScaleResize = Runnable { updateTerminalGridSize() }
+    private val pendingLongPress = Runnable {
+        if (!touchMoved && !multiTouchUsed && !isScaling) {
+            val line = readRowText(longPressRow)
+            if (line.isNotBlank()) {
+                longPressTriggered = true
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onCopyLine?.invoke(line)
+            }
+        }
+    }
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -495,6 +509,28 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
+    private fun readRowText(rowZeroBased: Int): String {
+        val emu = emulator ?: return ""
+        return synchronized(emu.lock) {
+            val buf = emu.buffer
+            if (buf.rows <= 0) "" else buf.rowText(rowZeroBased.coerceIn(0, buf.rows - 1))
+        }
+    }
+
+    private fun setFontSizeAndNotify(newSizeSp: Float) {
+        val prev = fontSizeSp
+        fontSizeSp = newSizeSp
+        if (fontSizeSp != prev) {
+            onFontSizeChanged?.invoke(fontSizeSp)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(pendingLongPress)
+        removeCallbacks(pendingScaleResize)
+        super.onDetachedFromWindow()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (isHardwareMouse(event)) {
             return handleHardwareMouseTouch(event)
@@ -513,21 +549,30 @@ class TerminalView @JvmOverloads constructor(
                 accumDx = 0f
                 touchMoved = false
                 multiTouchUsed = false
+                longPressTriggered = false
+                longPressRow = ((event.y - originY) / cellHeight).toInt().coerceIn(0, terminalRows - 1)
+                removeCallbacks(pendingLongPress)
+                if (onCopyLine != null) {
+                    postDelayed(pendingLongPress, ViewConfiguration.getLongPressTimeout().toLong())
+                }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 multiTouchUsed = true
+                removeCallbacks(pendingLongPress)
             }
 
             MotionEvent.ACTION_MOVE -> {
                 if (multiTouchUsed || scaleDetector.isInProgress || event.pointerCount > 1) {
                     multiTouchUsed = true
+                    removeCallbacks(pendingLongPress)
                     return true
                 }
                 val dxTotal = event.x - downX
                 val dyTotal = event.y - downY
                 if (!touchMoved && (dxTotal * dxTotal + dyTotal * dyTotal) > touchSlop * touchSlop) {
                     touchMoved = true
+                    removeCallbacks(pendingLongPress)
                 }
                 if (touchMoved) {
                     accumDy += event.y - lastDragY
@@ -568,7 +613,8 @@ class TerminalView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP -> {
-                if (!touchMoved && !multiTouchUsed && !scaleDetector.isInProgress) {
+                removeCallbacks(pendingLongPress)
+                if (!longPressTriggered && !touchMoved && !multiTouchUsed && !scaleDetector.isInProgress) {
                     val col = cellColForX(event.x)
                     val row = cellRowForY(event.y)
                     if (isMouseTrackingActive()) {
@@ -577,6 +623,12 @@ class TerminalView @JvmOverloads constructor(
                     }
                     performClick()
                 }
+                longPressTriggered = false
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(pendingLongPress)
+                longPressTriggered = false
             }
         }
         return true
@@ -786,10 +838,52 @@ class TerminalView @JvmOverloads constructor(
             return false
         }
         val hwCtrl = event.isCtrlPressed
-        val virtualCtrl = modifierDelegate?.consumeCtrl() ?: false
-        val ctrl = hwCtrl || virtualCtrl
         val alt = event.isAltPressed
         val shift = event.isShiftPressed
+
+        if (hwCtrl && !alt) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_EQUALS,
+                KeyEvent.KEYCODE_PLUS,
+                KeyEvent.KEYCODE_NUMPAD_ADD,
+                -> {
+                    setFontSizeAndNotify(fontSizeSp + 1f)
+                    return true
+                }
+
+                KeyEvent.KEYCODE_MINUS,
+                KeyEvent.KEYCODE_NUMPAD_SUBTRACT,
+                -> {
+                    setFontSizeAndNotify(fontSizeSp - 1f)
+                    return true
+                }
+
+                KeyEvent.KEYCODE_0,
+                KeyEvent.KEYCODE_NUMPAD_0,
+                -> {
+                    setFontSizeAndNotify(11f)
+                    return true
+                }
+
+                KeyEvent.KEYCODE_C -> if (shift && onCopyLine != null) {
+                    val emu = emulator
+                    val text = if (emu != null) {
+                        synchronized(emu.lock) {
+                            emu.buffer.rowText(emu.buffer.cursorRow).ifBlank { emu.buffer.snapshotText() }
+                        }
+                    } else {
+                        ""
+                    }
+                    if (text.isNotBlank()) {
+                        onCopyLine?.invoke(text)
+                    }
+                    return true
+                }
+            }
+        }
+
+        val virtualCtrl = modifierDelegate?.consumeCtrl() ?: false
+        val ctrl = hwCtrl || virtualCtrl
 
         // When Ctrl is held on hardware keyboard, getUnicodeChar(meta) may return 0; strip Ctrl/Meta to extract letter
         val metaForChar = event.metaState and
