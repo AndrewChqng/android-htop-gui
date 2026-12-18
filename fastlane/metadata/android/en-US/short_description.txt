@@ -1,1 +1,1 @@
-Native htop process monitor with root, Shizuku, and touch controls
+Zero-setup native htop with Shizuku, root, touch F-keys & Android TV support

@@ -36,9 +36,13 @@ class AppPreferences(context: Context) {
             candidate
         }
 
+    fun hasSavedMonitorMode(): Boolean = prefs.contains(KEY_MONITOR_MODE)
+
     fun saveMonitorMode(mode: MonitorMode) {
         prefs.edit { putString(KEY_MONITOR_MODE, mode.name) }
     }
+
+    fun hasSavedBackend(): Boolean = prefs.contains(KEY_BACKEND)
 
     fun loadBackend(intent: Intent?): ExecutionBackend {
         val saved = runCatching {

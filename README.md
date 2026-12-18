@@ -12,6 +12,16 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
 
 ---
 
+## Why Use This Instead of Termux?
+
+- **Zero setup & tiny footprint**: Ships a self-contained native `htop` binary (~1.5 MB APK) — no `pkg install`, no shell setup, and no 200+ MB Linux userspace.
+- **Non-root process visibility via Shizuku**: Inspect system processes on stock Android using wireless debugging or ADB without rooting.
+- **Purpose-built TUI controls**: Dedicated touch and D-pad extra-keys bar (`F1`–`F10`, search `/`, filter `\`, tree view, sort, sticky `CTRL`, zoom, copy snapshot) with SGR 1006 mouse/touch passthrough.
+- **First-class Android TV / Fire TV support**: Leanback launcher banner, 10-foot sizing, live bottom-bar ↔ 2-column sidebar toggle, and configurable overscan presets (`OV0`–`OV7`).
+- **Offline by design**: No `INTERNET` permission, no ads, and no telemetry.
+
+---
+
 ## Key Features
 
 - **3 Execution Backends (`ROOT` / `SHZ` / `USER`)**:

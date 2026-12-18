@@ -10,15 +10,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -48,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var appPrefs: AppPreferences
     private lateinit var rootLayout: LinearLayout
     private lateinit var exitBanner: ExitBannerView
+    private lateinit var sandboxNoticeBar: LinearLayout
     private lateinit var terminalView: TerminalView
     private lateinit var extraKeysBar: ExtraKeysBar
     private lateinit var contentColumn: LinearLayout
@@ -73,6 +78,9 @@ class MainActivity : Activity() {
     private var lastInsetBottom = 0
     private var lastNavInsetBottom = 0
     private var waitingForGuideDismiss = false
+    private var autoFallbackRootRemaining = false
+    private var autoFallbackModeRemaining = false
+    private var sandboxNoticeDismissed = false
     private var tvBarToast: Toast? = null
     private var guideDialog: Dialog? = null
 
@@ -99,8 +107,13 @@ class MainActivity : Activity() {
         val savedFontSp = appPrefs.loadFontSizeSp(defaultFontSp)
         val bundledAvailable = resolveBundledHtopPath() != null
         val allowBackendExtra = callingPackage == null || callingPackage == packageName
+        val effectiveIntent = if (allowBackendExtra) intent else null
         monitorMode = appPrefs.loadMonitorMode(intent, bundledAvailable)
-        activeBackend = appPrefs.loadBackend(if (allowBackendExtra) intent else null)
+        activeBackend = appPrefs.loadBackend(effectiveIntent)
+        autoFallbackRootRemaining =
+            !appPrefs.hasSavedBackend() && appPrefs.parseRequestedBackend(effectiveIntent) == null
+        autoFallbackModeRemaining =
+            bundledAvailable && !appPrefs.hasSavedMonitorMode() && appPrefs.parseRequestedMode(intent) == null
         tvOverscanPreset = appPrefs.loadOverscanPreset(intent)
         useVerticalBar = appPrefs.loadBarVertical(intent, isTvDevice)
 
@@ -115,6 +128,8 @@ class MainActivity : Activity() {
             onSelectMode = ::selectMonitorMode,
             onClose = ::finish,
         )
+
+        sandboxNoticeBar = buildSandboxNoticeBar()
 
         terminalView = TerminalView(this).apply {
             fontSizeSp = savedFontSp
@@ -174,7 +189,9 @@ class MainActivity : Activity() {
             onExit = { generation, mode, backend, code ->
                 runOnUiThread {
                     if (!isDestroyed && !isFinishing && sessionController.isCurrent(generation)) {
-                        showExitBanner(sessionExitMessage(mode, backend, code))
+                        if (!tryAutoFallbackOnExit(mode, backend, code)) {
+                            showExitBanner(sessionExitMessage(mode, backend, code))
+                        }
                     }
                 }
             },
@@ -464,6 +481,10 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             contentColumn.addView(
+                sandboxNoticeBar,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            contentColumn.addView(
                 terminalView,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
             )
@@ -475,6 +496,10 @@ class MainActivity : Activity() {
             rootLayout.orientation = LinearLayout.VERTICAL
             rootLayout.addView(
                 exitBanner,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            rootLayout.addView(
+                sandboxNoticeBar,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             rootLayout.addView(
@@ -568,12 +593,14 @@ class MainActivity : Activity() {
     }
 
     private fun selectBackend(backend: ExecutionBackend) {
+        autoFallbackRootRemaining = false
         activeBackend = backend
         appPrefs.saveBackend(backend)
         startSession(backend)
     }
 
     private fun selectMonitorMode(mode: MonitorMode) {
+        autoFallbackModeRemaining = false
         val bundledAvailable = resolveBundledHtopPath() != null
         val effective = appPrefs.resolveMonitorMode(mode, bundledAvailable)
         monitorMode = effective
@@ -590,6 +617,7 @@ class MainActivity : Activity() {
         val rows = lastRows.coerceAtLeast(1)
         val cols = lastCols.coerceAtLeast(1)
         exitBanner.hide()
+        updateSandboxNoticeVisibility()
         when (
             sessionController.start(
                 backend = backend,
@@ -625,7 +653,144 @@ class MainActivity : Activity() {
         if (isTvDevice) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+        sandboxNoticeBar.isVisible = false
         exitBanner.show(status, monitorMode, requestTvFocus = isTvDevice)
+    }
+
+    private fun tryAutoFallbackOnExit(
+        mode: MonitorMode,
+        backend: ExecutionBackend,
+        exitCode: Int,
+    ): Boolean {
+        val kind = SessionExitGuidance.classify(mode, backend, exitCode)
+        if (autoFallbackRootRemaining && backend == ExecutionBackend.ROOT &&
+            kind == SessionExitGuidance.Kind.ROOT_LAUNCH_FAILED
+        ) {
+            autoFallbackRootRemaining = false
+            val bundledAvailable = resolveBundledHtopPath() != null
+            if (autoFallbackModeRemaining && mode == MonitorMode.HTOP && bundledAvailable) {
+                autoFallbackModeRemaining = false
+                monitorMode = MonitorMode.BUNDLED_HTOP
+                extraKeysBar.setMonitorMode(monitorMode, true)
+            }
+            startSession(ExecutionBackend.NON_ROOT)
+            return true
+        }
+        if (autoFallbackModeRemaining && mode == MonitorMode.HTOP &&
+            kind == SessionExitGuidance.Kind.SYSTEM_HTOP_MISSING &&
+            resolveBundledHtopPath() != null
+        ) {
+            autoFallbackModeRemaining = false
+            monitorMode = MonitorMode.BUNDLED_HTOP
+            extraKeysBar.setMonitorMode(monitorMode, true)
+            startSession(backend)
+            return true
+        }
+        return false
+    }
+
+    private fun buildSandboxNoticeBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(UiTheme.BAR_BG)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            visibility = View.GONE
+        }
+        val msg = TextView(this).apply {
+            setText(R.string.sandbox_notice_text)
+            setTextColor(UiTheme.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.MONOSPACE
+            maxLines = 2
+        }
+        bar.addView(
+            msg,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            },
+        )
+        val shizukuBackend = BackendFlavor.shizukuBackendOrNull()
+        if (shizukuBackend != null) {
+            val shzBtn = TextView(this).apply {
+                setText(R.string.sandbox_notice_shizuku)
+                setTextColor(UiTheme.CYAN_TEXT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                background = UiTheme.createPillDrawable(this@MainActivity, UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                isFocusable = true
+                setOnClickListener { selectBackend(shizukuBackend) }
+            }
+            bar.addView(
+                shzBtn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
+                },
+            )
+        }
+        val dismissBtn = TextView(this).apply {
+            text = "×"
+            contentDescription = getString(R.string.sandbox_notice_dismiss)
+            setTextColor(UiTheme.TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            isFocusable = true
+            setOnClickListener {
+                sandboxNoticeDismissed = true
+                bar.isVisible = false
+            }
+        }
+        bar.addView(
+            dismissBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        return bar
+    }
+
+    private fun updateSandboxNoticeVisibility() {
+        sandboxNoticeBar.isVisible =
+            activeBackend == ExecutionBackend.NON_ROOT &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                !sandboxNoticeDismissed &&
+                !exitBanner.isVisible
+    }
+
+    private fun copyDebugInfoToClipboard() {
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+        }.getOrNull()
+        val versionName = pkgInfo?.versionName ?: "unknown"
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo?.longVersionCode ?: 0L
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo?.versionCode?.toLong() ?: 0L
+        }
+        val info = DebugInfoFormatter.format(
+            versionName = versionName,
+            versionCode = versionCode,
+            flavor = BackendFlavor.FLAVOR_NAME,
+            androidRelease = Build.VERSION.RELEASE ?: "unknown",
+            sdkInt = Build.VERSION.SDK_INT,
+            deviceModel = Build.MODEL ?: "unknown",
+            primaryAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown",
+            backend = activeBackend,
+            monitorMode = monitorMode,
+            bundledAvailable = resolveBundledHtopPath() != null,
+            cols = lastCols,
+            rows = lastRows,
+            isTv = isTvDevice,
+        )
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("android-htop-gui debug info", info))
+        Toast.makeText(this, R.string.toast_copied_debug_info, Toast.LENGTH_SHORT).show()
     }
 
     private fun sessionExitMessage(
@@ -648,7 +813,11 @@ class MainActivity : Activity() {
         if (guideDialog?.isShowing == true) {
             return
         }
-        guideDialog = FirstUseGuideDialog.show(this, isTvDevice) {
+        guideDialog = FirstUseGuideDialog.show(
+            activity = this,
+            isTvDevice = isTvDevice,
+            onCopyDebugInfo = ::copyDebugInfoToClipboard,
+        ) {
             guideDialog = null
             waitingForGuideDismiss = false
             appPrefs.markFirstUseGuideSeen()

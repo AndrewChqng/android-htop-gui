@@ -8,6 +8,9 @@ import java.io.File
 
 object BackendFlavor {
 
+    const val SUPPORTS_SHIZUKU = false
+    const val FLAVOR_NAME = "legacy"
+
     fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> = listOf(
         BackendFlavorCommon.rootOption(context),
         BackendFlavorCommon.userOption(context),
@@ -36,6 +39,8 @@ object BackendFlavor {
         @Suppress("UNUSED_PARAMETER") makeButton: (String, () -> Unit) -> Button,
         @Suppress("UNUSED_PARAMETER") onSelect: (ExecutionBackend) -> Unit,
     ) = Unit
+
+    fun shizukuBackendOrNull(): ExecutionBackend? = null
 
     class SessionHost(
         @Suppress("UNUSED_PARAMETER") activity: Activity,

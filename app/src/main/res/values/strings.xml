@@ -79,4 +79,9 @@
     <string name="guide_section_tv">4. Android TV &amp; D-pad</string>
     <string name="guide_tv_body">• Press ≡ MENU (or long-press D-pad Center) to toggle/focus the toolbar.\n• Use OV0–OV7 to adjust TV overscan margins and the orientation button to switch bottom/sidebar layout.</string>
     <string name="guide_btn_got_it">Got it</string>
+    <string name="guide_btn_copy_debug">Copy debug info</string>
+    <string name="toast_copied_debug_info">Copied debug info to clipboard</string>
+    <string name="sandbox_notice_text">Non-root sandbox: Android hides other apps\' processes.</string>
+    <string name="sandbox_notice_shizuku">Use Shizuku</string>
+    <string name="sandbox_notice_dismiss">Dismiss</string>
 </resources>

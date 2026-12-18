@@ -96,4 +96,9 @@ jobs:
             echo "ERROR: Found non-deterministic NT_GNU_BUILD_ID note in native libs" >&2
             exit 1
           fi
-          echo "All ELF and reproducibility checks passed."
+          ZIPALIGN="$(find "$sdk_root/build-tools" -name zipalign | sort -V | tail -n1)"
+          [ -x "$ZIPALIGN" ] || { echo "ERROR: zipalign not found under $sdk_root/build-tools" >&2; exit 1; }
+          for apk in app/build/outputs/apk/standard/release/*.apk app/build/outputs/apk/legacy/release/*.apk; do
+            "$ZIPALIGN" -c -P 16 4 "$apk"
+          done
+          echo "All ELF, zipalign -P 16, and reproducibility checks passed."

@@ -14,6 +14,9 @@ import java.io.File
 
 object BackendFlavor {
 
+    const val SUPPORTS_SHIZUKU = true
+    const val FLAVOR_NAME = "standard"
+
     private const val TAG = "BackendFlavor"
     private const val SHIZUKU_REQ_CODE = 4201
 
@@ -54,6 +57,8 @@ object BackendFlavor {
         UiTheme.attachHelpLabel(btn, row.context.getString(R.string.help_banner_use_shizuku))
         row.addView(btn)
     }
+
+    fun shizukuBackendOrNull(): ExecutionBackend? = ExecutionBackend.SHIZUKU
 
     class SessionHost(
         private val activity: Activity,

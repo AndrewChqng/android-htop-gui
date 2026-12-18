@@ -22,4 +22,8 @@ for bin in "$@"; do
             exit 1
         fi
     done
+    if ! "$READELF" -l "$bin" | awk '$1 == "GNU_RELRO" { found = 1 } END { exit !found }'; then
+        echo "Error: $bin is missing GNU_RELRO segment" >&2
+        exit 1
+    fi
 done

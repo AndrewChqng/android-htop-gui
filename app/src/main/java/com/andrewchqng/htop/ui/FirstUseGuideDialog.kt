@@ -21,7 +21,12 @@ object FirstUseGuidePolicy {
 
 object FirstUseGuideDialog {
 
-    fun show(activity: Activity, isTvDevice: Boolean, onDismiss: () -> Unit): Dialog {
+    fun show(
+        activity: Activity,
+        isTvDevice: Boolean,
+        onCopyDebugInfo: (() -> Unit)? = null,
+        onDismiss: () -> Unit,
+    ): Dialog {
         val dialog = Dialog(activity)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setCanceledOnTouchOutside(true)
@@ -107,6 +112,26 @@ object FirstUseGuideDialog {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
             setPadding(0, UiTheme.dp(activity, 12), 0, 0)
+            if (onCopyDebugInfo != null) {
+                val debugBtn = Button(activity).apply {
+                    setText(R.string.guide_btn_copy_debug)
+                    isAllCaps = false
+                    isFocusable = true
+                    isFocusableInTouchMode = false
+                    setTextColor(UiTheme.TEXT_PRIMARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+                    background = UiTheme.createPillDrawable(activity, UiTheme.SURFACE, UiTheme.BORDER)
+                    setPadding(UiTheme.dp(activity, 12), UiTheme.dp(activity, 6), UiTheme.dp(activity, 12), UiTheme.dp(activity, 6))
+                    setOnClickListener { onCopyDebugInfo() }
+                }
+                addView(
+                    debugBtn,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiTheme.dp(activity, 36)).apply {
+                        marginEnd = UiTheme.dp(activity, 8)
+                    },
+                )
+            }
             addView(
                 gotItBtn,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiTheme.dp(activity, 36)),

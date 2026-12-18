@@ -1,28 +1,20 @@
-android-htop-gui is a native Android terminal interface for htop and top.
+htop is a fast, zero-setup native Android process monitor and task manager.
 
-It includes root, Shizuku, and non-root execution modes, a bundled htop option,
-touchscreen and hardware mouse support, hardware and virtual keyboard controls,
-and an xterm-compatible terminal renderer.
+Why use this instead of Termux?
+* Instant launch with a built-in native htop binary (no package manager, no 200+ MB Linux userspace, ~1.5 MB footprint)
+* Non-root system process visibility via Shizuku (ADB / wireless debugging) — plus full Root (su) and unprivileged sandbox modes
+* Dedicated touch and D-pad Extra-Keys toolbar (F1–F10, search, filter, tree view, sort, arrows, sticky Ctrl)
+* Built-in Android TV & Fire TV support with overscan presets, 2-column vertical sidebar, and remote navigation
 
-Features:
-
-* System htop, bundled htop, or Android top
-* Root access through su
-* Privileged Shizuku access without root
-* Unprivileged non-root execution
-* Touch process selection and scrolling
-* Mouse, trackpad, and hardware keyboard support
-* Resizable terminal with 16/256/true-color display
-* Adjustable fonts and extra function keys
-
-The app does not use tracking or advertising. Internet access is not required
-for normal operation.
+Key features:
+* Three monitors: bundled htop, system htop (LineageOS / custom ROMs), or Android system top
+* Three execution backends: Root (su), Shizuku (SHZ), and Non-Root (USER)
+* Direct touch process selection, column-header sorting, vertical/horizontal swipe scrolling, and pinch-to-zoom
+* Hardware mouse, scroll wheel, trackpad, and USB/Bluetooth keyboard support
+* True-color / 256-color xterm-compatible terminal renderer with live PTY resize
+* Completely offline — zero ads, zero analytics, and no INTERNET permission
 
 Privileged behavior:
-
-* USER runs with the app's normal Android sandbox permissions and has no special
-  process visibility.
-* SHZ requests optional permission from the separately installed Shizuku app
-  and runs in its authorized shell/root service.
-* ROOT runs the monitor through an authorized su implementation and may have
-  permission to inspect or control other processes.
+* USER runs with the app's normal Android sandbox permissions (Android 10+ hides other apps' processes).
+* SHZ requests optional permission from the separately installed Shizuku app to inspect system processes without root.
+* ROOT runs through an authorized su manager (Magisk, KernelSU, APatch) for full process inspection and control.
