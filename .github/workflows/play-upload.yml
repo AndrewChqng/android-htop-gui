@@ -45,7 +45,7 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
-          ruby-version: "3.3"
+          ruby-version: "3.4"
 
       - name: Install Fastlane
         run: gem install fastlane --no-document

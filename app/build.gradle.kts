@@ -16,14 +16,14 @@ android {
     compileSdk = 37
     ndkVersion = "28.2.13676358"
 
-    val baseVersionCode = 13
+    val baseVersionCode = 14
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 37
         versionCode = baseVersionCode * 10 + 2
-        versionName = "1.5.5"
+        versionName = "1.5.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -334,12 +334,12 @@ tasks.register("lintDebug") {
 }
 
 dependencies {
-    "standardImplementation"("androidx.core:core-ktx:1.19.1")
+    "standardImplementation"("androidx.core:core-ktx:1.20.0")
     "standardImplementation"("dev.rikka.shizuku:api:13.1.5")
     "standardImplementation"("dev.rikka.shizuku:provider:13.1.5")
     "legacyImplementation"("androidx.core:core-ktx:1.15.0")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test:core-ktx:1.6.1")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }
