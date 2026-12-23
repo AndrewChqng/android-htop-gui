@@ -1,5 +1,11 @@
 htop is a fast, zero-setup native Android process monitor and task manager.
 
+Join Google Play closed testing:
+https://play.google.com/apps/testing/com.andrewchqng.htop
+
+Join the tester Google Group:
+https://groups.google.com/g/andrewchqng-testing-group
+
 Why use this instead of Termux?
 * Instant launch with a built-in native htop binary (no package manager, no 200+ MB Linux userspace, ~1.5 MB footprint)
 * Non-root system process visibility via Shizuku (ADB / wireless debugging) — plus full Root (su) and unprivileged sandbox modes

@@ -1,5 +1,7 @@
 # Android htop GUI — Native Process Monitor & Task Manager (Root, Shizuku & LineageOS)
 
+> **Join the Android htop GUI closed test:** [Join the Google Group](https://groups.google.com/g/andrewchqng-testing-group), [become a Google Play tester](https://play.google.com/apps/testing/com.andrewchqng.htop), then install or update through Google Play.
+
 **`android-htop-gui`** is a lightweight, zero-permission native **Android `htop` GUI, process viewer, and system task manager**. It runs `htop` or `top` inside a C JNI pseudo-terminal (`/dev/ptmx` PTY) — supporting **Root (`su` / Magisk / KernelSU / APatch)**, **[Shizuku](https://shizuku.rikka.app/) (no root required, ADB / wireless debugging)**, and **Non-Root (`USER`)** modes — with full **touchscreen**, **hardware mouse/scroll wheel**, **hardware keyboard**, **virtual keyboard (IME)**, and **extra-keys toolbar** passthrough.
 
 Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop` preinstalled, and also ships an internal **bundled `htop`** binary ([`arter97/android-htop`](https://github.com/arter97/android-htop) with statically linked `ncurses` and compiled-in `xterm-256color` terminfo) for devices without `htop`.
@@ -90,6 +92,19 @@ Download the latest **`standard`** (Android 7.0+, v2/v3-signed) or **`legacy`** 
 | `android-htop-gui-v*-release.apks` | ~1.3 MB | Split APK Set archive for Obtainium, SAI, App Manager & `bundletool` |
 
 For **Android 5.0–6.0** devices (or root-only setups without Shizuku), download the matching **`legacy`** build (`android-htop-gui-v*-legacy-<abi>-release.apk` ~377–401 KB, `-legacy-universal-release.apk` ~1.2 MB, or `-legacy-release.apks` ~1.3 MB).
+
+### Option 3: Google Play Closed Testing
+
+To install the app through Google's closed testing program:
+
+1. Join [the Android htop GUI Google Group](https://groups.google.com/g/andrewchqng-testing-group) with the same Google account you use on your Android device.
+2. Open [the Android htop GUI closed-testing signup page](https://play.google.com/apps/testing/com.andrewchqng.htop) in a browser.
+3. Sign in with the Google account that joined the test group. Closed testing may require that the account was previously added to the test by the app owner.
+4. Select **Become a tester**. If the page says that the app is not available for testing, verify that you used an eligible Google account and wait for your test invitation or account approval.
+5. After enrollment, open **[Android htop GUI on Google Play](https://play.google.com/store/apps/details?id=com.andrewchqng.htop)** and select **Install** or **Update**.
+6. In the Play Store app, verify that the app shows a testing or preview label, if one is displayed. A closed-testing update is delivered through Google Play, not through GitHub Releases or Obtainium.
+
+If the closed-testing build is not offered, open the Play Store app, switch to the eligible account under the profile menu, check for Play Store updates, and try signing out and back in. The **standard** build supports Android 7.0+; the **legacy** build supports Android 5.0–6.0.
 
 ---
 

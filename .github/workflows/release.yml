@@ -184,14 +184,28 @@ jobs:
         run: |
           std_vc="$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("app/build/intermediates/merged_manifest/standardRelease/processStandardReleaseMainManifest/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionCode"])')"
           changelog="fastlane/metadata/android/en-US/changelogs/${std_vc}.txt"
+          release_notes="$(mktemp)"
+          cat > "$release_notes" <<'EOF'
+          ## Join the Google Play Closed Test
+
+          [Join the Android htop GUI Google Group](https://groups.google.com/g/andrewchqng-testing-group), [become a Google Play tester](https://play.google.com/apps/testing/com.andrewchqng.htop), then install or update through Google Play.
+
+          Closed testing requires a Google account added to the test by the app owner. On Android 5.0-6.0, use the legacy build; on Android 7.0+, use the standard build.
+
+          EOF
+          if [ -f "$changelog" ]; then
+            cat "$changelog" >> "$release_notes"
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist-release/*.apk dist-release/SHA256SUMS.txt --clobber
+            gh release edit "$RELEASE_TAG" --notes-file "$release_notes"
           elif [ -f "$changelog" ]; then
             gh release create "$RELEASE_TAG" dist-release/*.apk dist-release/SHA256SUMS.txt \
               --title "$RELEASE_TAG" \
-              --notes-file "$changelog"
+              --notes-file "$release_notes"
           else
             gh release create "$RELEASE_TAG" dist-release/*.apk dist-release/SHA256SUMS.txt \
               --title "$RELEASE_TAG" \
+              --notes-file "$release_notes" \
               --generate-notes
           fi
