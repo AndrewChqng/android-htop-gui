@@ -188,7 +188,7 @@ jobs:
           cat > "$release_notes" <<'EOF'
           ## Join the Google Play Closed Test
 
-          [Join the Android htop GUI Google Group](https://groups.google.com/g/andrewchqng-testing-group), [become a Google Play tester](https://play.google.com/apps/testing/com.andrewchqng.htop), then install or update through Google Play.
+          [Join the Android htop GUI Google Group](https://groups.google.com/g/andrewchqng-testing-group), [become a Google Play tester](https://play.google.com/apps/testing/com.andrewchqng.htop), then [install or update on Google Play](https://play.google.com/store/apps/details?id=com.andrewchqng.htop).
 
           Closed testing requires a Google account added to the test by the app owner. On Android 5.0-6.0, use the legacy build; on Android 7.0+, use the standard build.
 

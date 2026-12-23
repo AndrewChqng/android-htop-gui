@@ -6,6 +6,9 @@ https://play.google.com/apps/testing/com.andrewchqng.htop
 Join the tester Google Group:
 https://groups.google.com/g/andrewchqng-testing-group
 
+Install or update on Google Play:
+https://play.google.com/store/apps/details?id=com.andrewchqng.htop
+
 Why use this instead of Termux?
 * Instant launch with a built-in native htop binary (no package manager, no 200+ MB Linux userspace, ~1.5 MB footprint)
 * Non-root system process visibility via Shizuku (ADB / wireless debugging) — plus full Root (su) and unprivileged sandbox modes

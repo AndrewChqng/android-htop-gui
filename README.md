@@ -1,6 +1,6 @@
 # Android htop GUI — Native Process Monitor & Task Manager (Root, Shizuku & LineageOS)
 
-> **Join the Android htop GUI closed test:** [Join the Google Group](https://groups.google.com/g/andrewchqng-testing-group), [become a Google Play tester](https://play.google.com/apps/testing/com.andrewchqng.htop), then install or update through Google Play.
+> **Join the Android htop GUI closed test:** [Join the Google Group](https://groups.google.com/g/andrewchqng-testing-group), [become a Google Play tester](https://play.google.com/apps/testing/com.andrewchqng.htop), then [install or update on Google Play](https://play.google.com/store/apps/details?id=com.andrewchqng.htop).
 
 **`android-htop-gui`** is a lightweight, zero-permission native **Android `htop` GUI, process viewer, and system task manager**. It runs `htop` or `top` inside a C JNI pseudo-terminal (`/dev/ptmx` PTY) — supporting **Root (`su` / Magisk / KernelSU / APatch)**, **[Shizuku](https://shizuku.rikka.app/) (no root required, ADB / wireless debugging)**, and **Non-Root (`USER`)** modes — with full **touchscreen**, **hardware mouse/scroll wheel**, **hardware keyboard**, **virtual keyboard (IME)**, and **extra-keys toolbar** passthrough.
 
