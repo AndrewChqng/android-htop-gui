@@ -14,16 +14,6 @@ Works out of the box on **LineageOS** and custom ROMs with `/system_ext/bin/htop
 
 ---
 
-## Why Use This Instead of Termux?
-
-- **Zero setup & tiny footprint**: Ships a self-contained native `htop` binary (~1.5 MB APK) — no `pkg install`, no shell setup, and no 200+ MB Linux userspace.
-- **Non-root process visibility via Shizuku**: Inspect system processes on stock Android using wireless debugging or ADB without rooting.
-- **Purpose-built TUI controls**: Dedicated touch and D-pad extra-keys bar (`F1`–`F10`, search `/`, filter `\`, tree view, sort, sticky `CTRL`, zoom, copy snapshot) with SGR 1006 mouse/touch passthrough.
-- **First-class Android TV / Fire TV support**: Leanback launcher banner, 10-foot sizing, live bottom-bar ↔ 2-column sidebar toggle, and configurable overscan presets (`OV0`–`OV7`).
-- **Offline by design**: No `INTERNET` permission, no ads, and no telemetry.
-
----
-
 ## Key Features
 
 - **3 Execution Backends (`ROOT` / `SHZ` / `USER`)**:
@@ -102,9 +92,18 @@ To install the app through Google's closed testing program:
 3. Sign in with the Google account that joined the test group. Closed testing may require that the account was previously added to the test by the app owner.
 4. Select **Become a tester**. If the page says that the app is not available for testing, verify that you used an eligible Google account and wait for your test invitation or account approval.
 5. After enrollment, open **[Android htop GUI on Google Play](https://play.google.com/store/apps/details?id=com.andrewchqng.htop)** and select **Install** or **Update**.
-6. In the Play Store app, verify that the app shows a testing or preview label, if one is displayed. A closed-testing update is delivered through Google Play, not through GitHub Releases or Obtainium.
 
 If the closed-testing build is not offered, open the Play Store app, switch to the eligible account under the profile menu, check for Play Store updates, and try signing out and back in. The **standard** build supports Android 7.0+; the **legacy** build supports Android 5.0–6.0.
+
+---
+
+## Why Use This Instead of Termux?
+
+- **Zero setup & tiny footprint**: Ships a self-contained native `htop` binary (~1.5 MB APK) — no `pkg install`, no shell setup, and no 200+ MB Linux userspace.
+- **Non-root process visibility via Shizuku**: Inspect system processes on stock Android using wireless debugging or ADB without rooting.
+- **Purpose-built TUI controls**: Dedicated touch and D-pad extra-keys bar (`F1`–`F10`, search `/`, filter `\`, tree view, sort, sticky `CTRL`, zoom, copy snapshot) with SGR 1006 mouse/touch passthrough.
+- **First-class Android TV / Fire TV support**: Leanback launcher banner, 10-foot sizing, live bottom-bar ↔ 2-column sidebar toggle, and configurable overscan presets (`OV0`–`OV7`).
+- **Offline by design**: No `INTERNET` permission, no ads, and no telemetry.
 
 ---
 
