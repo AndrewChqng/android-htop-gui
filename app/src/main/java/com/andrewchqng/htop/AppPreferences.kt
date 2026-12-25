@@ -21,6 +21,12 @@ class AppPreferences(context: Context) {
         prefs.edit { putFloat(KEY_FONT_SP, fontSp) }
     }
 
+    fun loadFontId(): String = prefs.getString(KEY_FONT_ID, "").orEmpty()
+
+    fun saveFontId(fontId: String) {
+        prefs.edit { putString(KEY_FONT_ID, fontId) }
+    }
+
     fun loadMonitorMode(intent: Intent?, bundledAvailable: Boolean): MonitorMode {
         val saved = runCatching {
             MonitorMode.valueOf(prefs.getString(KEY_MONITOR_MODE, MonitorMode.HTOP.name).orEmpty())
@@ -109,6 +115,7 @@ class AppPreferences(context: Context) {
     companion object {
         private const val PREFS_NAME = "htop_prefs"
         private const val KEY_FONT_SP = "font_sp"
+        private const val KEY_FONT_ID = "terminal_font_id"
         private const val KEY_MONITOR_MODE = "monitor_mode"
         private const val KEY_BACKEND = "execution_backend"
         private const val KEY_TV_OVERSCAN = "tv_overscan"

@@ -55,10 +55,23 @@ class TerminalView @JvmOverloads constructor(
     var onCopyLine: ((String) -> Unit)? = null
     var modifierDelegate: ModifierDelegate? = null
 
-    private val normalTypeface = Typeface.MONOSPACE
-    private val boldTypeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    private val italicTypeface = Typeface.create(Typeface.MONOSPACE, Typeface.ITALIC)
-    private val boldItalicTypeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD_ITALIC)
+    private var normalTypeface: Typeface = Typeface.MONOSPACE
+    private var boldTypeface: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private var italicTypeface: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.ITALIC)
+    private var boldItalicTypeface: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD_ITALIC)
+
+    var isTrueMonospace: Boolean = true
+        private set
+
+    fun setTerminalTypeface(base: Typeface) {
+        normalTypeface = base
+        boldTypeface = Typeface.create(base, Typeface.BOLD)
+        italicTypeface = Typeface.create(base, Typeface.ITALIC)
+        boldItalicTypeface = Typeface.create(base, Typeface.BOLD_ITALIC)
+        recomputeMetrics()
+        updateTerminalGridSize()
+        invalidate()
+    }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = normalTypeface
@@ -204,6 +217,13 @@ class TerminalView @JvmOverloads constructor(
         textPaint.textSize = px
         textPaint.typeface = normalTypeface
         cellWidth = max(4f, textPaint.measureText("M"))
+        isTrueMonospace = TerminalFont.checkMonospace(
+            paint = textPaint,
+            normal = normalTypeface,
+            bold = boldTypeface,
+            italic = italicTypeface,
+            boldItalic = boldItalicTypeface,
+        )
         val fm = textPaint.fontMetrics
         val rawHeight = fm.descent - fm.ascent + fm.leading
         cellHeight = max(8f, ceil(rawHeight))
@@ -385,14 +405,30 @@ class TerminalView @JvmOverloads constructor(
                         c++
                     }
                     val x = originX + startCol * cellWidth
-                    canvas.drawText(rowCharScratch, 0, charLen, x, baseline, textPaint)
+                    if (isTrueMonospace) {
+                        canvas.drawText(rowCharScratch, 0, charLen, x, baseline, textPaint)
+                    } else {
+                        for (i in 0 until charLen) {
+                            if (rowCharScratch[i] != ' ') {
+                                val glyphW = textPaint.measureText(rowCharScratch, i, 1)
+                                val drawX = originX + (startCol + i) * cellWidth + (cellWidth - glyphW) * 0.5f
+                                canvas.drawText(rowCharScratch, i, 1, drawX, baseline, textPaint)
+                            }
+                        }
+                    }
                     drawDecorations(canvas, x, x + (c - startCol) * cellWidth, top, bottom, baseline, effFg, attrs)
                 } else {
                     val isWide = (c + 1 < cols && snapChars[idx + 1] == TerminalBuffer.WIDE_CONTINUATION)
                     val charCount = Character.toChars(cp, rowCharScratch, 0)
                     val x = originX + c * cellWidth
-                    canvas.drawText(rowCharScratch, 0, charCount, x, baseline, textPaint)
                     val widthCells = if (isWide) 2 else 1
+                    if (isTrueMonospace) {
+                        canvas.drawText(rowCharScratch, 0, charCount, x, baseline, textPaint)
+                    } else {
+                        val glyphW = textPaint.measureText(rowCharScratch, 0, charCount)
+                        val drawX = x + (widthCells * cellWidth - glyphW) * 0.5f
+                        canvas.drawText(rowCharScratch, 0, charCount, drawX, baseline, textPaint)
+                    }
                     drawDecorations(canvas, x, x + widthCells * cellWidth, top, bottom, baseline, effFg, attrs)
                     c += widthCells
                 }
