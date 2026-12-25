@@ -31,6 +31,9 @@ object TerminalFont {
 
     private val MONO_PROBE_GLYPHS = arrayOf("i", "0", "W", " ", "|")
 
+    @Volatile
+    private var cachedOptions: Pair<String, List<TerminalFontOption>>? = null
+
     private val SKIP_STYLE_REGEX = Regex(
         """[-_](Bold|Italic|BoldItalic|Medium|Light|Thin|XThin|Black|SemiBold|ExtraBold|ExtraLight|Condensed|VF|UI)(?:[-_.]|$)""",
         RegexOption.IGNORE_CASE,
@@ -55,7 +58,7 @@ object TerminalFont {
         return widths.all { abs(it - baseWidth) <= tolerancePx }
     }
 
-    fun isTypefaceMonospace(
+    private fun measureMonospaceProbes(
         paint: Paint,
         normal: Typeface,
         bold: Typeface,
@@ -89,7 +92,7 @@ object TerminalFont {
         italic: Typeface,
         boldItalic: Typeface,
     ): Boolean {
-        val measured = isTypefaceMonospace(paint, normal, bold, italic, boldItalic)
+        val measured = measureMonospaceProbes(paint, normal, bold, italic, boldItalic)
         val baseWidth = measured[0]
         val probes = measured.copyOfRange(1, measured.size)
         return isMonospaceWidths(baseWidth, probes)
@@ -146,6 +149,11 @@ object TerminalFont {
     }
 
     fun loadOptions(defaultLabel: String): List<TerminalFontOption> {
+        cachedOptions?.let { (cachedLabel, list) ->
+            if (cachedLabel == defaultLabel) {
+                return list
+            }
+        }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24f }
         val defaultMono = isMonoFast(paint, Typeface.MONOSPACE)
         val seenNames = mutableSetOf<String>()
@@ -206,7 +214,7 @@ object TerminalFont {
             addAll(monoOptions)
             addAll(otherOptions)
             addAll(familyOptions)
-        }
+        }.also { cachedOptions = defaultLabel to it }
     }
 
     private fun isMonoFast(paint: Paint, base: Typeface): Boolean =

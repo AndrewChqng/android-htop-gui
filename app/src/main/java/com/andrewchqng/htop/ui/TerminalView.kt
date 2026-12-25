@@ -12,11 +12,14 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.OverScroller
+import com.andrewchqng.htop.terminal.ProcessRowParser
 import com.andrewchqng.htop.terminal.TerminalBuffer
 import com.andrewchqng.htop.terminal.TerminalColors
 import com.andrewchqng.htop.terminal.TerminalEmulator
@@ -52,7 +55,8 @@ class TerminalView @JvmOverloads constructor(
     var onGridSizeChanged: ((rows: Int, cols: Int, widthPx: Int, heightPx: Int) -> Unit)? = null
     var onFontSizeChanged: ((Float) -> Unit)? = null
     var onToggleToolbarFocus: (() -> Unit)? = null
-    var onCopyLine: ((String) -> Unit)? = null
+    var onCopyLine: ((text: String, pid: Int?) -> Unit)? = null
+    var enablePidLookup: Boolean = true
     var modifierDelegate: ModifierDelegate? = null
 
     private var normalTypeface: Typeface = Typeface.MONOSPACE
@@ -62,6 +66,12 @@ class TerminalView @JvmOverloads constructor(
 
     var isTrueMonospace: Boolean = true
         private set
+
+    // Cached ASCII 0x20..0x7E advance widths populated only when !isTrueMonospace
+    private var normalAsciiWidths: FloatArray? = null
+    private var boldAsciiWidths: FloatArray? = null
+    private var italicAsciiWidths: FloatArray? = null
+    private var boldItalicAsciiWidths: FloatArray? = null
 
     fun setTerminalTypeface(base: Typeface) {
         normalTypeface = base
@@ -125,7 +135,16 @@ class TerminalView @JvmOverloads constructor(
     private var rowCharScratch = CharArray(256)
 
     // Gesture & mouse state
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val viewConfig = ViewConfiguration.get(context)
+    private val touchSlop = viewConfig.scaledTouchSlop.toFloat()
+    private val minFlingVelocity = viewConfig.scaledMinimumFlingVelocity.toFloat()
+    private val maxFlingVelocity = viewConfig.scaledMaximumFlingVelocity.toFloat()
+    private val scroller = OverScroller(context)
+    private var velocityTracker: VelocityTracker? = null
+    private var scrollAxis = ScrollAxis.NONE
+    private var wasFlingingOnDown = false
+    private var lastFlingX = 0
+    private var lastFlingY = 0
     private var downX = 0f
     private var downY = 0f
     private var lastDragX = 0f
@@ -140,13 +159,48 @@ class TerminalView @JvmOverloads constructor(
     private var activeMouseDown = false
     private var isScaling = false
     private val pendingScaleResize = Runnable { updateTerminalGridSize() }
+    private val flingRunnable = object : Runnable {
+        override fun run() {
+            if (!scroller.computeScrollOffset()) {
+                return
+            }
+            val currX = scroller.currX
+            val currY = scroller.currY
+            val dx = currX - lastFlingX
+            val dy = currY - lastFlingY
+            lastFlingX = currX
+            lastFlingY = currY
+
+            if (scrollAxis == ScrollAxis.VERTICAL && dy != 0) {
+                accumDy += dy
+                val vStep = cellHeight.coerceAtLeast(16f)
+                val (steps, rem) = TouchScrollHelper.consumeSteps(accumDy, vStep)
+                accumDy = rem
+                val clamped = steps.coerceIn(-MAX_FLING_STEPS_PER_FRAME, MAX_FLING_STEPS_PER_FRAME)
+                val key = if (clamped < 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
+                repeat(abs(clamped)) { sendArrowKey(key) }
+            } else if (scrollAxis == ScrollAxis.HORIZONTAL && dx != 0) {
+                accumDx += dx
+                val hStep = (cellWidth * 1.5f).coerceAtLeast(16f)
+                val (steps, rem) = TouchScrollHelper.consumeSteps(accumDx, hStep)
+                accumDx = rem
+                val clamped = steps.coerceIn(-MAX_FLING_STEPS_PER_FRAME, MAX_FLING_STEPS_PER_FRAME)
+                val key = if (clamped < 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                repeat(abs(clamped)) { sendArrowKey(key) }
+            }
+
+            if (!scroller.isFinished) {
+                postOnAnimation(this)
+            }
+        }
+    }
     private val pendingLongPress = Runnable {
         if (!touchMoved && !multiTouchUsed && !isScaling) {
-            val line = readRowText(longPressRow)
+            val (line, pid) = readLogicalLineAndPid(longPressRow)
             if (line.isNotBlank()) {
                 longPressTriggered = true
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                onCopyLine?.invoke(line)
+                onCopyLine?.invoke(line, pid)
             }
         }
     }
@@ -208,6 +262,27 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
+    private fun buildAsciiWidthTable(tf: Typeface): FloatArray {
+        textPaint.typeface = tf
+        val widths = FloatArray(95)
+        for (i in widths.indices) {
+            rowCharScratch[0] = (0x20 + i).toChar()
+            widths[i] = textPaint.measureText(rowCharScratch, 0, 1)
+        }
+        return widths
+    }
+
+    private fun asciiWidthTableFor(attrs: Int): FloatArray? {
+        val bold = (attrs and TerminalBuffer.ATTR_BOLD) != 0
+        val italic = (attrs and TerminalBuffer.ATTR_ITALIC) != 0
+        return when {
+            bold && italic -> boldItalicAsciiWidths
+            bold -> boldAsciiWidths
+            italic -> italicAsciiWidths
+            else -> normalAsciiWidths
+        }
+    }
+
     private fun recomputeMetrics() {
         val px = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
@@ -224,6 +299,18 @@ class TerminalView @JvmOverloads constructor(
             italic = italicTypeface,
             boldItalic = boldItalicTypeface,
         )
+        if (isTrueMonospace) {
+            normalAsciiWidths = null
+            boldAsciiWidths = null
+            italicAsciiWidths = null
+            boldItalicAsciiWidths = null
+        } else {
+            normalAsciiWidths = buildAsciiWidthTable(normalTypeface)
+            boldAsciiWidths = buildAsciiWidthTable(boldTypeface)
+            italicAsciiWidths = buildAsciiWidthTable(italicTypeface)
+            boldItalicAsciiWidths = buildAsciiWidthTable(boldItalicTypeface)
+            textPaint.typeface = normalTypeface
+        }
         val fm = textPaint.fontMetrics
         val rawHeight = fm.descent - fm.ascent + fm.leading
         cellHeight = max(8f, ceil(rawHeight))
@@ -408,9 +495,16 @@ class TerminalView @JvmOverloads constructor(
                     if (isTrueMonospace) {
                         canvas.drawText(rowCharScratch, 0, charLen, x, baseline, textPaint)
                     } else {
+                        val widthTable = asciiWidthTableFor(attrs)
                         for (i in 0 until charLen) {
-                            if (rowCharScratch[i] != ' ') {
-                                val glyphW = textPaint.measureText(rowCharScratch, i, 1)
+                            val ch = rowCharScratch[i]
+                            if (ch != ' ') {
+                                val tableIdx = ch.code - 0x20
+                                val glyphW = if (widthTable != null && tableIdx in widthTable.indices) {
+                                    widthTable[tableIdx]
+                                } else {
+                                    textPaint.measureText(rowCharScratch, i, 1)
+                                }
                                 val drawX = originX + (startCol + i) * cellWidth + (cellWidth - glyphW) * 0.5f
                                 canvas.drawText(rowCharScratch, i, 1, drawX, baseline, textPaint)
                             }
@@ -545,12 +639,35 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
-    private fun readRowText(rowZeroBased: Int): String {
-        val emu = emulator ?: return ""
+    private fun readLogicalLineAndPid(rowZeroBased: Int): Pair<String, Int?> {
+        val emu = emulator ?: return "" to null
         return synchronized(emu.lock) {
             val buf = emu.buffer
-            if (buf.rows <= 0) "" else buf.rowText(rowZeroBased.coerceIn(0, buf.rows - 1))
+            if (buf.rows <= 0) {
+                return@synchronized "" to null
+            }
+            val target = rowZeroBased.coerceIn(0, buf.rows - 1)
+            val text = buf.logicalLineText(target)
+            val pid = if (enablePidLookup) {
+                val rows = List(buf.rows) { r -> buf.rowText(r) }
+                ProcessRowParser.extractPid(rows, target)
+            } else {
+                null
+            }
+            text to pid
         }
+    }
+
+    private fun stopFling() {
+        removeCallbacks(flingRunnable)
+        if (!scroller.isFinished) {
+            scroller.abortAnimation()
+        }
+    }
+
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     private fun setFontSizeAndNotify(newSizeSp: Float) {
@@ -564,6 +681,8 @@ class TerminalView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         removeCallbacks(pendingLongPress)
         removeCallbacks(pendingScaleResize)
+        stopFling()
+        recycleVelocityTracker()
         super.onDetachedFromWindow()
     }
 
@@ -577,72 +696,73 @@ class TerminalView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 requestFocus()
+                wasFlingingOnDown = !scroller.isFinished
+                stopFling()
+                recycleVelocityTracker()
+                velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 downX = event.x
                 downY = event.y
                 lastDragX = event.x
                 lastDragY = event.y
                 accumDy = 0f
                 accumDx = 0f
+                scrollAxis = ScrollAxis.NONE
                 touchMoved = false
                 multiTouchUsed = false
                 longPressTriggered = false
                 longPressRow = ((event.y - originY) / cellHeight).toInt().coerceIn(0, terminalRows - 1)
                 removeCallbacks(pendingLongPress)
-                if (onCopyLine != null) {
+                if (onCopyLine != null && !wasFlingingOnDown) {
                     postDelayed(pendingLongPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 multiTouchUsed = true
+                stopFling()
+                recycleVelocityTracker()
                 removeCallbacks(pendingLongPress)
             }
 
             MotionEvent.ACTION_MOVE -> {
                 if (multiTouchUsed || scaleDetector.isInProgress || event.pointerCount > 1) {
                     multiTouchUsed = true
+                    stopFling()
+                    recycleVelocityTracker()
                     removeCallbacks(pendingLongPress)
                     return true
                 }
+                velocityTracker?.addMovement(event)
                 val dxTotal = event.x - downX
                 val dyTotal = event.y - downY
                 if (!touchMoved && (dxTotal * dxTotal + dyTotal * dyTotal) > touchSlop * touchSlop) {
                     touchMoved = true
+                    scrollAxis = TouchScrollHelper.lockAxis(dxTotal, dyTotal)
                     removeCallbacks(pendingLongPress)
                 }
                 if (touchMoved) {
-                    accumDy += event.y - lastDragY
-                    accumDx += event.x - lastDragX
+                    val dy = event.y - lastDragY
+                    val dx = event.x - lastDragX
                     lastDragX = event.x
                     lastDragY = event.y
 
-                    val vStep = cellHeight.coerceAtLeast(16f)
-                    val hStep = (cellWidth * 1.5f).coerceAtLeast(16f)
-
-                    val col = cellColForX(event.x)
-                    val row = cellRowForY(event.y)
-
-                    if (abs(accumDy) >= abs(accumDx) * 0.8f) {
-                        while (accumDy <= -vStep) {
-                            accumDy += vStep
-                            accumDx = 0f
-                            sendWheelOrArrow(down = true, col = col, row = row)
+                    if (scrollAxis == ScrollAxis.VERTICAL) {
+                        accumDy += dy
+                        val vStep = cellHeight.coerceAtLeast(16f)
+                        val (steps, rem) = TouchScrollHelper.consumeSteps(accumDy, vStep)
+                        accumDy = rem
+                        if (steps != 0) {
+                            val key = if (steps < 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
+                            repeat(abs(steps)) { sendArrowKey(key) }
                         }
-                        while (accumDy >= vStep) {
-                            accumDy -= vStep
-                            accumDx = 0f
-                            sendWheelOrArrow(down = false, col = col, row = row)
-                        }
-                    } else {
-                        while (accumDx <= -hStep) {
-                            accumDx += hStep
-                            accumDy = 0f
-                            sendArrowKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-                        }
-                        while (accumDx >= hStep) {
-                            accumDx -= hStep
-                            accumDy = 0f
-                            sendArrowKey(KeyEvent.KEYCODE_DPAD_LEFT)
+                    } else if (scrollAxis == ScrollAxis.HORIZONTAL) {
+                        accumDx += dx
+                        val hStep = (cellWidth * 1.5f).coerceAtLeast(16f)
+                        val (steps, rem) = TouchScrollHelper.consumeSteps(accumDx, hStep)
+                        accumDx = rem
+                        if (steps != 0) {
+                            val key = if (steps < 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                            repeat(abs(steps)) { sendArrowKey(key) }
                         }
                     }
                 }
@@ -650,7 +770,28 @@ class TerminalView @JvmOverloads constructor(
 
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(pendingLongPress)
-                if (!longPressTriggered && !touchMoved && !multiTouchUsed && !scaleDetector.isInProgress) {
+                val vt = velocityTracker
+                if (vt != null && touchMoved && !multiTouchUsed && !scaleDetector.isInProgress) {
+                    vt.addMovement(event)
+                    vt.computeCurrentVelocity(1000, maxFlingVelocity)
+                    val vx = if (scrollAxis == ScrollAxis.HORIZONTAL) vt.xVelocity else 0f
+                    val vy = if (scrollAxis == ScrollAxis.VERTICAL) vt.yVelocity else 0f
+                    if (abs(vy) >= minFlingVelocity || abs(vx) >= minFlingVelocity) {
+                        lastFlingX = 0
+                        lastFlingY = 0
+                        scroller.fling(
+                            0,
+                            0,
+                            vx.toInt(),
+                            vy.toInt(),
+                            Int.MIN_VALUE / 2,
+                            Int.MAX_VALUE / 2,
+                            Int.MIN_VALUE / 2,
+                            Int.MAX_VALUE / 2,
+                        )
+                        postOnAnimation(flingRunnable)
+                    }
+                } else if (!longPressTriggered && !touchMoved && !multiTouchUsed && !scaleDetector.isInProgress && !wasFlingingOnDown) {
                     val col = cellColForX(event.x)
                     val row = cellRowForY(event.y)
                     if (isMouseTrackingActive()) {
@@ -659,12 +800,17 @@ class TerminalView @JvmOverloads constructor(
                     }
                     performClick()
                 }
+                recycleVelocityTracker()
                 longPressTriggered = false
+                wasFlingingOnDown = false
             }
 
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(pendingLongPress)
+                stopFling()
+                recycleVelocityTracker()
                 longPressTriggered = false
+                wasFlingingOnDown = false
             }
         }
         return true
@@ -903,15 +1049,27 @@ class TerminalView @JvmOverloads constructor(
 
                 KeyEvent.KEYCODE_C -> if (shift && onCopyLine != null) {
                     val emu = emulator
-                    val text = if (emu != null) {
+                    val (text, pid) = if (emu != null) {
                         synchronized(emu.lock) {
-                            emu.buffer.rowText(emu.buffer.cursorRow).ifBlank { emu.buffer.snapshotText() }
+                            val buf = emu.buffer
+                            val line = buf.logicalLineText(buf.cursorRow)
+                            if (line.isNotBlank()) {
+                                val pid = if (enablePidLookup) {
+                                    val rows = List(buf.rows) { r -> buf.rowText(r) }
+                                    ProcessRowParser.extractPid(rows, buf.cursorRow)
+                                } else {
+                                    null
+                                }
+                                line to pid
+                            } else {
+                                buf.snapshotText() to null
+                            }
                         }
                     } else {
-                        ""
+                        "" to null
                     }
                     if (text.isNotBlank()) {
-                        onCopyLine?.invoke(text)
+                        onCopyLine?.invoke(text, pid)
                     }
                     return true
                 }
@@ -939,5 +1097,9 @@ class TerminalView @JvmOverloads constructor(
             return true
         }
         return false
+    }
+
+    companion object {
+        private const val MAX_FLING_STEPS_PER_FRAME = 6
     }
 }

@@ -9,6 +9,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         var fg: IntArray = IntArray(cols * rows)
         var bg: IntArray = IntArray(cols * rows)
         var attrs: IntArray = IntArray(cols * rows)
+        var wrapped: BooleanArray = BooleanArray(rows)
 
         fun resize(newCols: Int, newRows: Int) {
             if (newCols == cols && newRows == rows) {
@@ -19,6 +20,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             val newFg = IntArray(newSize)
             val newBg = IntArray(newSize)
             val newAttrs = IntArray(newSize)
+            val newWrapped = BooleanArray(newRows)
 
             val copyRows = min(rows, newRows)
             val copyCols = min(cols, newCols)
@@ -32,6 +34,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
                 if (copyCols > 0 && copyCols < cols && chars[srcOff + copyCols] == WIDE_CONTINUATION) {
                     newChars[dstOff + copyCols - 1] = ' '.code
                 }
+                newWrapped[r] = wrapped[r]
             }
 
             cols = newCols
@@ -40,6 +43,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             fg = newFg
             bg = newBg
             attrs = newAttrs
+            wrapped = newWrapped
         }
 
         fun clearAll(fillBg: Int) {
@@ -47,6 +51,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             fg.fill(0)
             bg.fill(fillBg)
             attrs.fill(0)
+            wrapped.fill(false)
         }
     }
 
@@ -353,8 +358,18 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.fg.fill(0, startIdx, endIdx)
         active.bg.fill(fillBg, startIdx, endIdx)
         active.attrs.fill(0, startIdx, endIdx)
+        active.wrapped.fill(false, s, e)
         markRangeRowsDirty(s, e)
     }
+
+    fun setRowWrapped(row: Int, wrapped: Boolean) {
+        if (row in 0 until rows) {
+            active.wrapped[row] = wrapped
+        }
+    }
+
+    fun isRowWrapped(row: Int): Boolean =
+        row in 0 until rows && active.wrapped[row]
 
     fun scrollUp(top: Int = scrollTop, bottom: Int = scrollBottom, count: Int = 1, fillBg: Int = curBg) {
         val t = top.coerceIn(0, rows - 1)
@@ -372,6 +387,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.fg.copyInto(active.fg, dstStart, srcStart, srcEnd)
         active.bg.copyInto(active.bg, dstStart, srcStart, srcEnd)
         active.attrs.copyInto(active.attrs, dstStart, srcStart, srcEnd)
+        active.wrapped.copyInto(active.wrapped, t, t + n, b + 1)
         clearRows(b - n + 1, b + 1, fillBg)
         markRangeRowsDirty(t, b + 1)
     }
@@ -392,6 +408,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.fg.copyInto(active.fg, dstStart, srcStart, srcEnd)
         active.bg.copyInto(active.bg, dstStart, srcStart, srcEnd)
         active.attrs.copyInto(active.attrs, dstStart, srcStart, srcEnd)
+        active.wrapped.copyInto(active.wrapped, t + n, t, b - n + 1)
         clearRows(t, t + n, fillBg)
         markRangeRowsDirty(t, b + 1)
     }
@@ -467,6 +484,41 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             } else {
                 sb.appendCodePoint(cp)
             }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun rawRowText(row: Int): String {
+        val sb = StringBuilder(cols)
+        val off = row * cols
+        for (c in 0 until cols) {
+            val cp = active.chars[off + c]
+            if (cp == WIDE_CONTINUATION) {
+                continue
+            }
+            sb.appendCodePoint(if (cp <= 0) ' '.code else cp)
+        }
+        return sb.toString()
+    }
+
+    fun logicalLineText(row: Int): String {
+        if (row !in 0 until rows) {
+            return ""
+        }
+        var startRow = row
+        while (startRow > 0 && active.wrapped[startRow]) {
+            startRow--
+        }
+        var endRow = row
+        while (endRow + 1 < rows && active.wrapped[endRow + 1]) {
+            endRow++
+        }
+        if (startRow == endRow) {
+            return rowText(row)
+        }
+        val sb = StringBuilder((endRow - startRow + 1) * cols)
+        for (r in startRow..endRow) {
+            sb.append(rawRowText(r))
         }
         return sb.toString().trimEnd()
     }

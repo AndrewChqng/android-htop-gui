@@ -56,6 +56,7 @@ done
 export ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
 export API="${API:-21}"
 export WORK="$WORK_DIR"
+export FALLBACKS="${FALLBACKS:-xterm-256color,xterm,dumb}"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
 export ZERO_AR_DATE=1
 export LC_ALL=C

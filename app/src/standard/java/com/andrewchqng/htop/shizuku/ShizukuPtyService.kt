@@ -7,6 +7,8 @@ import android.os.RemoteException
 import android.util.Log
 import androidx.annotation.Keep
 import com.andrewchqng.htop.pty.PtyNative
+import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -260,6 +262,28 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         activeDeathRecipient = null
         activeSession?.terminate(signalChild = true)
         activeSession = null
+    }
+
+    override fun readProcessCommand(pid: Int): String? {
+        if (pid <= 0) {
+            return null
+        }
+        return runCatching {
+            val cmdlineFile = File("/proc/$pid/cmdline")
+            if (cmdlineFile.canRead()) {
+                val buf = ByteArray(8192)
+                val n = FileInputStream(cmdlineFile).use { it.read(buf) }
+                if (n > 0) {
+                    val decoded = String(buf, 0, n, Charsets.UTF_8)
+                        .replace('\u0000', ' ')
+                        .trim()
+                    if (decoded.isNotEmpty()) {
+                        return@runCatching decoded
+                    }
+                }
+            }
+            File("/proc/$pid/comm").takeIf { it.canRead() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     @Synchronized

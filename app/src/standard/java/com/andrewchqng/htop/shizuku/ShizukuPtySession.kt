@@ -260,6 +260,14 @@ class ShizukuPtySession(
         }
     }
 
+    override fun readProcessCommand(pid: Int): String? {
+        if (closed.get() || pid <= 0 || activeSession !== this) {
+            return null
+        }
+        val svc = sharedService ?: return null
+        return runCatching { svc.readProcessCommand(pid) }.getOrNull()
+    }
+
     override fun isRunning(): Boolean = !closed.get() && !exitReported.get()
 
     override fun close() {

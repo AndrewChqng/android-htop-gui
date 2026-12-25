@@ -256,4 +256,30 @@ class TerminalEmulatorTest {
         assertEquals("中12", buf.rowText(0))
         assertEquals("", buf.rowText(1))
     }
+
+    @Test
+    fun testLogicalLineTextJoinsSoftWrappedRowsOnly() {
+        val emu = TerminalEmulator(initialCols = 5, initialRows = 5)
+        // Auto-wrap across 3 rows: "abcdefghijkl" -> "abcde", "fghij", "kl"
+        feed(emu, "abcdefghijkl\r\nnext")
+        assertEquals("abcdefghijkl", emu.buffer.logicalLineText(0))
+        assertEquals("abcdefghijkl", emu.buffer.logicalLineText(1))
+        assertEquals("abcdefghijkl", emu.buffer.logicalLineText(2))
+        assertEquals("next", emu.buffer.logicalLineText(3))
+        // rowText stays single-row for existing callers
+        assertEquals("abcde", emu.buffer.rowText(0))
+    }
+
+    @Test
+    fun testScrollUpAndEraseClearWrappedFlags() {
+        val emu = TerminalEmulator(initialCols = 5, initialRows = 3)
+        feed(emu, "abcdefgh") // row 0="abcde", row 1="fgh" (wrapped)
+        assertEquals("abcdefgh", emu.buffer.logicalLineText(1))
+        emu.buffer.scrollUp(0, 2, 1)
+        assertEquals("fgh", emu.buffer.logicalLineText(0))
+        // Row 0 wrapped flag shifted up from row 1
+        assertEquals(true, emu.buffer.isRowWrapped(0))
+        emu.buffer.clearRows(0, 1)
+        assertEquals(false, emu.buffer.isRowWrapped(0))
+    }
 }

@@ -453,9 +453,20 @@ class TerminalEmulator(
             }
             'K'.code -> { // EL
                 when (paramRawAt(0, 0)) {
-                    0 -> buffer.clearRange(buffer.cursorRow, buffer.cursorCol, buffer.cols)
+                    0 -> {
+                        buffer.clearRange(buffer.cursorRow, buffer.cursorCol, buffer.cols)
+                        if (buffer.cursorRow + 1 < buffer.rows) {
+                            buffer.setRowWrapped(buffer.cursorRow + 1, false)
+                        }
+                    }
                     1 -> buffer.clearRange(buffer.cursorRow, 0, buffer.cursorCol + 1)
-                    2 -> buffer.clearRange(buffer.cursorRow, 0, buffer.cols)
+                    2 -> {
+                        buffer.clearRange(buffer.cursorRow, 0, buffer.cols)
+                        buffer.setRowWrapped(buffer.cursorRow, false)
+                        if (buffer.cursorRow + 1 < buffer.rows) {
+                            buffer.setRowWrapped(buffer.cursorRow + 1, false)
+                        }
+                    }
                 }
             }
             'X'.code -> { // ECH
@@ -700,6 +711,7 @@ class TerminalEmulator(
             if (buffer.autoWrap) {
                 carriageReturn()
                 indexDown()
+                buffer.setRowWrapped(buffer.cursorRow, true)
             } else {
                 buffer.pendingWrap = false
             }
@@ -711,6 +723,7 @@ class TerminalEmulator(
                     buffer.setCell(buffer.cursorRow, buffer.cursorCol, ' '.code, buffer.curFg, buffer.curBg, 0)
                     carriageReturn()
                     indexDown()
+                    buffer.setRowWrapped(buffer.cursorRow, true)
                 } else {
                     return
                 }
@@ -761,6 +774,7 @@ class TerminalEmulator(
             carriageReturn()
         }
         indexDown()
+        buffer.setRowWrapped(buffer.cursorRow, false)
     }
 
     private fun carriageReturn() {

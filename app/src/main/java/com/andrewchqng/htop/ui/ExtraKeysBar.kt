@@ -3,7 +3,6 @@ package com.andrewchqng.htop.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -21,6 +20,7 @@ import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.StringRes
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.isEmpty
 import com.andrewchqng.htop.R
 import com.andrewchqng.htop.pty.BackendFlavor
@@ -606,7 +606,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         for ((idx, pair) in arrows.withIndex()) {
             val (label, keyCode) = pair
             val btn = attachRepeatableBehavior(
-                makePopupKey(label, minW = dp(52), btn = RepeatableKeyButton(context)),
+                makePopupKey(label, minW = dp(52), btn = RepeatableKeyButton(context)) as RepeatableKeyButton,
                 keyCode,
                 popupRepeaters,
             )
@@ -735,7 +735,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         val popupH = content.measuredHeight
         val popup = PopupWindow(content, popupW, popupH, true).apply {
             isOutsideTouchable = true
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
             elevation = dp(8).toFloat()
             setOnDismissListener {
                 cancelActiveRepeaters()
@@ -945,7 +945,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         attachRepeatableBehavior(makeButton(label, RepeatableKeyButton(context)), keyCode, activeRepeaters)
 
     private fun attachRepeatableBehavior(
-        btn: TextView,
+        btn: RepeatableKeyButton,
         keyCode: Int,
         registry: MutableList<Pair<View, Runnable>>,
     ): TextView {

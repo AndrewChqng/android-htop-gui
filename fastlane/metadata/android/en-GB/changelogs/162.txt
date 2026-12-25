@@ -1,0 +1,4 @@
+- Trim bundled htop terminfo fallbacks to reduce binary size by 18-30%
+- Smoother touch scrolling with 1-row steps, axis locking, and fling inertia
+- Full-line hold-to-copy (joins soft-wrapped lines and reads /proc/<pid>/cmdline on Root/Shizuku)
+- Cache font discovery and ASCII advance widths for faster rendering

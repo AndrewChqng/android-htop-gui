@@ -5,6 +5,7 @@ interface TerminalSession {
     fun write(bytes: ByteArray)
     fun resize(rows: Int, cols: Int, xpixel: Int, ypixel: Int)
     fun setPaused(paused: Boolean)
+    fun readProcessCommand(pid: Int): String? = null
     fun isRunning(): Boolean
     fun close()
 }

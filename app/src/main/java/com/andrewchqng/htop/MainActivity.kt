@@ -48,6 +48,7 @@ import com.andrewchqng.htop.ui.TvMenuState
 import com.andrewchqng.htop.ui.TvOverscanPreset
 import com.andrewchqng.htop.ui.UiTheme
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
 
@@ -266,7 +267,7 @@ class MainActivity : Activity() {
     private fun applyRootPadding() {
         val tvPadH = if (isTvDevice) dp(tvOverscanPreset.horizontalDp) else 0
         val tvPadV = if (isTvDevice) dp(tvOverscanPreset.verticalDp) else 0
-        val barHandlesBottom = !useVerticalBar && extraKeysBar.visibility == View.VISIBLE
+        val barHandlesBottom = !useVerticalBar && extraKeysBar.isVisible
         rootLayout.setPadding(
             maxOf(lastInsetLeft, tvPadH),
             maxOf(lastInsetTop, tvPadV),
@@ -375,10 +376,23 @@ class MainActivity : Activity() {
             appPrefs.saveFontSizeSp(newSize)
         }
 
-        terminalView.onCopyLine = { line ->
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            clipboard?.setPrimaryClip(ClipData.newPlainText("htop line", line))
-            Toast.makeText(this, R.string.toast_copied_line, Toast.LENGTH_SHORT).show()
+        terminalView.onCopyLine = { line, pid ->
+            if (pid != null && monitorMode != MonitorMode.TOP && activeBackend != ExecutionBackend.NON_ROOT) {
+                val backendSnapshot = activeBackend
+                Thread({
+                    val full = resolveFullProcessCommand(pid, backendSnapshot) ?: line
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing) {
+                            copyTextToClipboard("htop line", full)
+                        }
+                    }
+                }, "htop-copy-cmdline").apply {
+                    isDaemon = true
+                    start()
+                }
+            } else {
+                copyTextToClipboard("htop line", line)
+            }
         }
 
         terminalView.onGridSizeChanged = { rows, cols, widthPx, heightPx ->
@@ -604,6 +618,74 @@ class MainActivity : Activity() {
             .takeIf { it.exists() }
             ?.absolutePath
 
+    private fun copyTextToClipboard(label: String, text: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(this, R.string.toast_copied_line, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resolveFullProcessCommand(pid: Int, backend: ExecutionBackend): String? {
+        if (pid <= 0) {
+            return null
+        }
+        return if (backend == ExecutionBackend.ROOT) {
+            readProcCommandAsRoot(pid)
+        } else if (backend == ExecutionBackend.NON_ROOT) {
+            null
+        } else {
+            sessionController.readProcessCommand(pid)
+        }
+    }
+
+    private fun readProcCommandAsRoot(pid: Int): String? = runCatching {
+        val cmd = "if [ -r /proc/$pid/cmdline ]; then tr '\\000' ' ' < /proc/$pid/cmdline; elif [ -r /proc/$pid/comm ]; then cat /proc/$pid/comm; fi"
+        val pb = ProcessBuilder("/system/bin/sh", "-c", "su -c ${com.andrewchqng.htop.pty.HtopCommandBuilder.shellQuoteSingle(cmd)}")
+        pb.redirectErrorStream(false)
+        val proc = pb.start()
+        val outputHolder = arrayOf("")
+        val reader = Thread {
+            outputHolder[0] = runCatching {
+                proc.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    val buf = CharArray(8192)
+                    val sb = StringBuilder()
+                    var total = 0
+                    while (total < buf.size) {
+                        val n = reader.read(buf, 0, buf.size - total)
+                        if (n <= 0) break
+                        sb.append(buf, 0, n)
+                        total += n
+                    }
+                    sb.toString().trim()
+                }
+            }.getOrDefault("")
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            proc.waitFor(COPY_CMDLINE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } else {
+            val deadline = SystemClock.elapsedRealtime() + COPY_CMDLINE_TIMEOUT_MS
+            var done = false
+            while (SystemClock.elapsedRealtime() < deadline) {
+                try {
+                    proc.exitValue()
+                    done = true
+                    break
+                } catch (_: IllegalThreadStateException) {
+                    Thread.sleep(20)
+                }
+            }
+            done
+        }
+        if (!finished) {
+            proc.destroy()
+            return@runCatching null
+        }
+        reader.join(100)
+        outputHolder[0].takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
     private fun copySnapshotToClipboard() {
         val snapshot = sessionController.emulator?.let { emu ->
             synchronized(emu.lock) { emu.buffer.snapshotText() }
@@ -647,6 +729,8 @@ class MainActivity : Activity() {
         activeBackend = backend
         extraKeysBar.setBackend(backend)
         val activeMode = monitorMode
+        terminalView.enablePidLookup =
+            activeMode != MonitorMode.TOP && backend != ExecutionBackend.NON_ROOT
 
         val rows = lastRows.coerceAtLeast(1)
         val cols = lastCols.coerceAtLeast(1)
@@ -880,5 +964,6 @@ class MainActivity : Activity() {
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val RESIZE_WINCH_SETTLE_MS = 120L
+        private const val COPY_CMDLINE_TIMEOUT_MS = 400L
     }
 }

@@ -18,5 +18,6 @@ interface IShizukuPtyService {
     void resize(int rows, int cols, int xpixel, int ypixel) = 2;
     void setPaused(boolean paused) = 3;
     void stopSession() = 4;
+    String readProcessCommand(int pid) = 5;
     void destroy() = 16777114;
 }

@@ -109,6 +109,8 @@ class TerminalSessionController(
         activeSession?.setPaused(paused)
     }
 
+    fun readProcessCommand(pid: Int): String? = activeSession?.readProcessCommand(pid)
+
     fun isRunning(): Boolean = activeSession?.isRunning() == true
 
     fun close() {
