@@ -42,6 +42,7 @@ import com.andrewchqng.htop.ui.ExtraKeysBar
 import com.andrewchqng.htop.ui.FirstUseGuideDialog
 import com.andrewchqng.htop.ui.FirstUseGuidePolicy
 import com.andrewchqng.htop.ui.InputEncoder
+import com.andrewchqng.htop.ui.TerminalFont
 import com.andrewchqng.htop.ui.TerminalView
 import com.andrewchqng.htop.ui.TvMenuState
 import com.andrewchqng.htop.ui.TvOverscanPreset
@@ -84,6 +85,15 @@ class MainActivity : Activity() {
     private var sandboxNoticeDismissed = false
     private var tvBarToast: Toast? = null
     private var guideDialog: Dialog? = null
+    private val pendingResizeWinch = Runnable {
+        if (!isDestroyed && !isFinishing && sessionController.isRunning() && lastRows > 0 && lastCols > 0) {
+            // Flip ws_ypixel LSB so the kernel TTY driver emits a follow-up SIGWINCH even for root children.
+            // Upstream htop's actionHelp() consumes the first KEY_RESIZE on "Press any key to return" without
+            // resizing MainPanel, leaving the process list stuck at the previous height until another SIGWINCH.
+            val nudgeHeightPx = lastHeightPx.coerceIn(0, 65535) xor 1
+            sessionController.resize(lastRows, lastCols, lastWidthPx, nudgeHeightPx)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +116,7 @@ class MainActivity : Activity() {
             else -> 10.5f
         }
         val savedFontSp = appPrefs.loadFontSizeSp(defaultFontSp)
+        val savedFontId = appPrefs.loadFontId()
         val bundledAvailable = resolveBundledHtopPath() != null
         val allowBackendExtra = callingPackage == null || callingPackage == packageName
         val effectiveIntent = if (allowBackendExtra) intent else null
@@ -134,6 +145,7 @@ class MainActivity : Activity() {
 
         terminalView = TerminalView(this).apply {
             fontSizeSp = savedFontSp
+            setTerminalTypeface(TerminalFont.resolveTypeface(savedFontId))
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
 
@@ -146,6 +158,7 @@ class MainActivity : Activity() {
             setMonitorMode(monitorMode, bundledAvailable)
             setBackend(activeBackend)
             setOverscanPreset(tvOverscanPreset)
+            setFontId(savedFontId)
         }
         terminalView.modifierDelegate = extraKeysBar
 
@@ -233,6 +246,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        terminalView.removeCallbacks(pendingResizeWinch)
         if (!isChangingConfigurations) {
             sessionController.setPaused(true)
         }
@@ -368,6 +382,8 @@ class MainActivity : Activity() {
         }
 
         terminalView.onGridSizeChanged = { rows, cols, widthPx, heightPx ->
+            val prevRows = lastRows
+            val prevCols = lastCols
             lastRows = rows
             lastCols = cols
             lastWidthPx = widthPx
@@ -379,6 +395,10 @@ class MainActivity : Activity() {
                 startSession(activeBackend)
             } else {
                 sessionController.resize(rows, cols, widthPx, heightPx)
+                if (prevRows > 0 && prevCols > 0 && (rows != prevRows || cols != prevCols)) {
+                    terminalView.removeCallbacks(pendingResizeWinch)
+                    terminalView.postDelayed(pendingResizeWinch, RESIZE_WINCH_SETTLE_MS)
+                }
             }
         }
 
@@ -438,6 +458,12 @@ class MainActivity : Activity() {
         extraKeysBar.onSelectMonitorMode = ::selectMonitorMode
         extraKeysBar.onSelectBackend = ::selectBackend
         extraKeysBar.onSelectOverscan = ::selectOverscanPreset
+
+        extraKeysBar.onSelectFont = { fontId ->
+            appPrefs.saveFontId(fontId)
+            terminalView.setTerminalTypeface(TerminalFont.resolveTypeface(fontId))
+            extraKeysBar.setFontId(fontId)
+        }
 
         extraKeysBar.onToggleBarOrientation = {
             val nextVertical = !useVerticalBar
@@ -617,6 +643,7 @@ class MainActivity : Activity() {
     }
 
     private fun startSession(backend: ExecutionBackend) {
+        terminalView.removeCallbacks(pendingResizeWinch)
         activeBackend = backend
         extraKeysBar.setBackend(backend)
         val activeMode = monitorMode
@@ -830,6 +857,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        terminalView.removeCallbacks(pendingResizeWinch)
         guideDialog?.dismiss()
         guideDialog = null
         UiTheme.cancelHelpToast()
@@ -851,5 +879,6 @@ class MainActivity : Activity() {
     companion object {
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"
         private const val BACK_EXIT_WINDOW_MS = 2000L
+        private const val RESIZE_WINCH_SETTLE_MS = 120L
     }
 }

@@ -1,0 +1,4 @@
+- Fix half-screen cutoff after dismissing keyboard from htop Help screen
+- Detect non-monospace fonts and fall back to per-cell centred rendering
+- Add system font picker (with mono badges and saved preference)
+- Add compact phone toolbar with popups for navigation/arrows, F1-F10, and more actions
