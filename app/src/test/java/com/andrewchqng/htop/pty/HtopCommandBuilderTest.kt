@@ -260,4 +260,21 @@ class HtopCommandBuilderTest {
         assertFalse(cmd.contains("LD_LIBRARY_PATH"))
         assertTrue(cmd.contains("/system/bin/htop"))
     }
+
+    @Test
+    fun testShizukuTmpConfigIsPerUidAndHardened() {
+        val cmd = HtopCommandBuilder.buildCommand(
+            configDir = "/data/local/tmp/.android-htop-shizuku/config",
+            homeDir = "/data/local/tmp/.android-htop-shizuku/home",
+            asRoot = false,
+            mode = MonitorMode.TOP,
+        )
+        assertTrue(cmd.contains("CFG_BASE='/data/local/tmp/.android-htop-shizuku'-\"\$TMP_UID\""))
+        assertTrue(cmd.contains("[ ! -L \"\$CFG_BASE\" ]"))
+        assertTrue(cmd.contains("[ -O \"\$CFG_BASE\" ]"))
+        assertTrue(cmd.contains("chmod 700 \"\$CFG_BASE\""))
+        val proc = ProcessBuilder("sh", "-n", "-c", cmd).start()
+        val err = proc.errorStream.bufferedReader().readText()
+        assertEquals("sh -n failed: $err", 0, proc.waitFor())
+    }
 }

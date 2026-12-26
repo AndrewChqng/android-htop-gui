@@ -244,7 +244,7 @@ class TerminalEmulatorTest {
         // Deleting starting at col 1 (the WIDE_CONTINUATION half) must clear col 0 and its attrs
         buf.deleteChars(0, 1, 1)
         assertEquals(' '.code, buf.active.chars[0])
-        assertEquals(0, buf.active.attrs[0])
+        assertEquals(0.toByte(), buf.active.attrs[0])
     }
 
     @Test

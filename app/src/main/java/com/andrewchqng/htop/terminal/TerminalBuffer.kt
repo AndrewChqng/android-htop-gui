@@ -8,7 +8,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         var chars: IntArray = IntArray(cols * rows) { ' '.code }
         var fg: IntArray = IntArray(cols * rows)
         var bg: IntArray = IntArray(cols * rows)
-        var attrs: IntArray = IntArray(cols * rows)
+        var attrs: ByteArray = ByteArray(cols * rows)
         var wrapped: BooleanArray = BooleanArray(rows)
 
         fun resize(newCols: Int, newRows: Int) {
@@ -19,7 +19,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             val newChars = IntArray(newSize) { ' '.code }
             val newFg = IntArray(newSize)
             val newBg = IntArray(newSize)
-            val newAttrs = IntArray(newSize)
+            val newAttrs = ByteArray(newSize)
             val newWrapped = BooleanArray(newRows)
 
             val copyRows = min(rows, newRows)
@@ -33,6 +33,8 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
                 attrs.copyInto(newAttrs, dstOff, srcOff, srcOff + copyCols)
                 if (copyCols > 0 && copyCols < cols && chars[srcOff + copyCols] == WIDE_CONTINUATION) {
                     newChars[dstOff + copyCols - 1] = ' '.code
+                    newFg[dstOff + copyCols - 1] = 0
+                    newAttrs[dstOff + copyCols - 1] = 0
                 }
                 newWrapped[r] = wrapped[r]
             }
@@ -74,7 +76,9 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         private set
 
     private val mainScreen = Screen(cols, rows)
-    private val altScreen = Screen(cols, rows)
+    private var altScreen: Screen? = null
+    val hasAltScreenAllocated: Boolean
+        get() = altScreen != null
     var isAltScreen: Boolean = false
         private set
 
@@ -181,7 +185,11 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             saveCursor()
         }
         isAltScreen = enable
-        active = if (enable) altScreen else mainScreen
+        active = if (enable) {
+            altScreen ?: Screen(cols, rows).also { altScreen = it }
+        } else {
+            mainScreen
+        }
         if (enable && clearOnSwitch) {
             active.clearAll(0)
         }
@@ -227,7 +235,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
     fun reset() {
         useAlternateScreen(enable = false, clearOnSwitch = false, saveRestoreCursor = false)
         mainScreen.clearAll(0)
-        altScreen.clearAll(0)
+        altScreen?.clearAll(0)
         cursorRow = 0
         cursorCol = 0
         pendingWrap = false
@@ -267,7 +275,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             return
         }
         mainScreen.resize(clampedCols, clampedRows)
-        altScreen.resize(clampedCols, clampedRows)
+        altScreen?.resize(clampedCols, clampedRows)
         cols = clampedCols
         rows = clampedRows
         val neededWords = (clampedRows + 63) ushr 6
@@ -300,7 +308,7 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         active.chars[idx] = codePoint
         active.fg[idx] = fg
         active.bg[idx] = bg
-        active.attrs[idx] = attrs
+        active.attrs[idx] = attrs.toByte()
         markRowDirty(row)
     }
 
@@ -312,11 +320,13 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         val nextIdx = row * cols + col + 1
         if (col + 2 < cols && active.chars[nextIdx + 1] == WIDE_CONTINUATION) {
             active.chars[nextIdx + 1] = ' '.code
+            active.fg[nextIdx + 1] = 0
+            active.attrs[nextIdx + 1] = 0
         }
         active.chars[nextIdx] = WIDE_CONTINUATION
         active.fg[nextIdx] = fg
         active.bg[nextIdx] = bg
-        active.attrs[nextIdx] = attrs
+        active.attrs[nextIdx] = attrs.toByte()
     }
 
     fun clearRange(row: Int, startCol: Int, endColExclusive: Int, fillBg: Int = curBg) {
@@ -437,7 +447,11 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         }
         clearRange(row, col, col + n, fillBg)
         if (splitRightEdge) {
-            active.chars[rowOff + cols - 1] = ' '.code
+            val edgeIdx = rowOff + cols - 1
+            active.chars[edgeIdx] = ' '.code
+            active.fg[edgeIdx] = 0
+            active.bg[edgeIdx] = fillBg
+            active.attrs[edgeIdx] = 0
         }
     }
 
@@ -463,6 +477,9 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             active.attrs.copyInto(active.attrs, dstStart, srcStart, srcStart + moveCount)
             if (active.chars[dstStart] == WIDE_CONTINUATION) {
                 active.chars[dstStart] = ' '.code
+                active.fg[dstStart] = 0
+                active.bg[dstStart] = fillBg
+                active.attrs[dstStart] = 0
             }
         }
         clearRange(row, cols - n, cols, fillBg)
@@ -521,6 +538,18 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
             sb.append(rawRowText(r))
         }
         return sb.toString().trimEnd()
+    }
+
+    fun isLogicalLineFullWidth(row: Int): Boolean {
+        if (row !in 0 until rows) {
+            return false
+        }
+        var endRow = row
+        while (endRow + 1 < rows && active.wrapped[endRow + 1]) {
+            endRow++
+        }
+        val lastCell = active.chars[endRow * cols + (cols - 1)]
+        return lastCell > ' '.code || lastCell == WIDE_CONTINUATION
     }
 
     fun snapshotText(): String {

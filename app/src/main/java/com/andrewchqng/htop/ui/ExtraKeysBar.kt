@@ -1,10 +1,7 @@
 package com.andrewchqng.htop.ui
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Rect
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -22,7 +19,6 @@ import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.StringRes
-import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.isEmpty
 import com.andrewchqng.htop.R
 import com.andrewchqng.htop.pty.BackendFlavor
@@ -84,6 +80,8 @@ class ExtraKeysBar @JvmOverloads constructor(
     private val flowEntries = mutableListOf<FlowEntry>()
     private var overflowEntries: List<FlowEntry> = emptyList()
     private var lastOverflowWidth = -1
+    private val fKeyShortHints: Array<String> = context.resources.getStringArray(R.array.fkey_short_hints)
+
     private var activePopupWindow: PopupWindow? = null
 
     private data class FlowEntry(
@@ -601,7 +599,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         currentOverscan = preset
         val btn = overscanButton ?: return
         btn.text = preset.badge
-        UiTheme.attachHelpLabel(btn, context.getString(R.string.cd_overscan_selected, preset.label))
+        UiTheme.attachHelpLabel(btn, context.getString(R.string.cd_overscan_selected, context.getString(preset.labelRes)))
         when (preset) {
             TvOverscanPreset.NONE -> applyBadgeStyle(btn, UiTheme.SURFACE, UiTheme.BORDER, UiTheme.TEXT_MUTED)
             TvOverscanPreset.COMPACT -> applyBadgeStyle(btn, UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE, UiTheme.CYAN_TEXT)
@@ -690,54 +688,19 @@ class ExtraKeysBar @JvmOverloads constructor(
         }
     }
 
-    private fun makePopupCard(): LinearLayout = LinearLayout(context).apply {
-        orientation = VERTICAL
-        setPadding(dp(6), dp(6), dp(6), dp(6))
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(10).toFloat()
-            setColor(UiTheme.BAR_BG)
-            setStroke(dp(1).coerceAtLeast(1), UiTheme.BORDER)
-        }
-    }
-
-    private fun makePopupKey(
-        label: String,
-        minW: Int = dp(48),
-        heightPx: Int = dp(38),
-        btn: TextView = TextView(context),
-    ): TextView = btn.apply {
-        text = label
-        setTextColor(UiTheme.TEXT_PRIMARY)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        typeface = Typeface.MONOSPACE
-        gravity = Gravity.CENTER
-        minWidth = minW
-        setPadding(dp(8), dp(4), dp(8), dp(4))
-        isFocusable = true
-        isFocusableInTouchMode = false
-        background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
-        layoutParams = LayoutParams(minW, heightPx).apply {
-            UiTheme.setMarginEnd(this, dp(4))
-        }
-    }
-
-    private fun makePopupRow(bottomMarginDp: Int = 4): LinearLayout = LinearLayout(context).apply {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(bottomMarginDp)
-        }
-    }
-
     private fun showFnPopup(anchor: View?) {
         val target = anchor ?: return
-        val card = makePopupCard()
+        val card = ExtraKeysPopupHelper.makeCard(context)
         for (rowIdx in 0..1) {
-            val row = makePopupRow(bottomMarginDp = if (rowIdx == 0) 4 else 0)
+            val row = ExtraKeysPopupHelper.makeRow(context, bottomMarginDp = if (rowIdx == 0) 4 else 0)
             for (colIdx in 0..4) {
                 val i = rowIdx * 5 + colIdx
-                val btn = makePopupKey("F${i + 1}\n${F_KEY_SHORT_HINTS[i]}", minW = dp(56), heightPx = dp(44))
+                val btn = ExtraKeysPopupHelper.makeKey(
+                    context,
+                    "F${i + 1}\n${fKeyShortHints[i]}",
+                    minW = dp(56),
+                    heightPx = dp(44),
+                )
                 btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 btn.setOnClickListener {
                     dismissPopups()
@@ -759,7 +722,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         if (items.isEmpty()) {
             return
         }
-        val card = makePopupCard()
+        val card = ExtraKeysPopupHelper.makeCard(context)
         val maxCardWidth = (resources.displayMetrics.widthPixels - dp(24)).coerceAtLeast(dp(200))
         val innerMaxWidth = (maxCardWidth - dp(12)).coerceAtLeast(dp(180))
 
@@ -779,7 +742,7 @@ class ExtraKeysBar @JvmOverloads constructor(
                         UiTheme.setMarginEnd(it, 0)
                     }
                 }
-                val nextRow = makePopupRow(bottomMarginDp = 4)
+                val nextRow = ExtraKeysPopupHelper.makeRow(context, bottomMarginDp = 4)
                 card.addView(nextRow)
                 currentRow = nextRow
                 currentRowWidth = 0
@@ -791,7 +754,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         for (entry in items) {
             when {
                 entry.isOverscanToggle -> {
-                    val btn = makePopupKey(currentOverscan.badge, minW = dp(52))
+                    val btn = ExtraKeysPopupHelper.makeKey(context, currentOverscan.badge, minW = dp(52))
                     btn.setOnClickListener {
                         dismissPopups()
                         anchor.post { showOverscanMenu() }
@@ -817,12 +780,12 @@ class ExtraKeysBar @JvmOverloads constructor(
                 entry.spec is KeySpec.Key -> {
                     val spec = entry.spec
                     val isFKey = spec.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F10
-                    val fHint = if (isFKey) F_KEY_SHORT_HINTS[spec.keyCode - KeyEvent.KEYCODE_F1] else null
+                    val fHint = if (isFKey) fKeyShortHints[spec.keyCode - KeyEvent.KEYCODE_F1] else null
                     val label = if (fHint != null) "${spec.label}\n$fHint" else spec.label
                     val btnW = if (fHint != null) dp(56) else dp(52)
                     val btnH = if (fHint != null) dp(44) else dp(38)
                     val baseBtn = if (spec.repeatable) RepeatableKeyButton(context) else TextView(context)
-                    val btn = makePopupKey(label, minW = btnW, heightPx = btnH, btn = baseBtn)
+                    val btn = ExtraKeysPopupHelper.makeKey(context, label, minW = btnW, heightPx = btnH, btn = baseBtn)
                     if (fHint != null) {
                         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     }
@@ -840,13 +803,13 @@ class ExtraKeysBar @JvmOverloads constructor(
                 }
                 entry.spec is KeySpec.Bytes -> {
                     val spec = entry.spec
-                    val btn = makePopupKey(spec.label, minW = dp(52))
+                    val btn = ExtraKeysPopupHelper.makeKey(context, spec.label, minW = dp(52))
                     btn.setOnClickListener { sendBytesWithCtrl(spec.bytes) }
                     addToRow(btn, dp(52))
                 }
                 entry.spec is KeySpec.Action -> {
                     val spec = entry.spec
-                    val btn = makePopupKey(spec.label, minW = dp(52))
+                    val btn = ExtraKeysPopupHelper.makeKey(context, spec.label, minW = dp(52))
                     btn.setOnClickListener {
                         dismissPopups()
                         when (spec.label) {
@@ -869,49 +832,20 @@ class ExtraKeysBar @JvmOverloads constructor(
 
     private fun showFloatingPopup(anchor: View, content: View) {
         dismissPopups()
-        content.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        val popupW = content.measuredWidth
-        val popupH = content.measuredHeight
-        val popup = PopupWindow(content, popupW, popupH, true).apply {
-            isOutsideTouchable = true
-            setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                elevation = dp(8).toFloat()
-            }
-            setOnDismissListener {
-                cancelActiveRepeaters()
-                popupRepeaters.clear()
-                if (activePopupWindow === this) {
-                    activePopupWindow = null
-                }
+        lateinit var popup: PopupWindow
+        popup = ExtraKeysPopupHelper.showFloating(anchor, content) {
+            cancelActiveRepeaters()
+            popupRepeaters.clear()
+            if (activePopupWindow === popup) {
+                activePopupWindow = null
             }
         }
         activePopupWindow = popup
-        val loc = IntArray(2)
-        anchor.getLocationOnScreen(loc)
-        val visibleFrame = Rect()
-        anchor.getWindowVisibleDisplayFrame(visibleFrame)
-        if (visibleFrame.isEmpty) {
-            visibleFrame.set(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
-        }
-        val margin = dp(6)
-        val desiredX = loc[0] + (anchor.width - popupW) / 2
-        val desiredY = loc[1] - popupH - dp(8)
-        val minX = visibleFrame.left + margin
-        val maxX = (visibleFrame.right - margin - popupW).coerceAtLeast(minX)
-        val minY = visibleFrame.top + margin
-        val maxY = (visibleFrame.bottom - margin - popupH).coerceAtLeast(minY)
-        val clampedX = desiredX.coerceIn(minX, maxX)
-        val clampedY = desiredY.coerceIn(minY, maxY)
-        popup.showAtLocation(anchor, Gravity.NO_GRAVITY, clampedX, clampedY)
     }
 
     private fun showOverscanMenu() {
         val anchor = overscanButton ?: return
-        val options = TvOverscanPreset.entries.map { it to it.label }
+        val options = TvOverscanPreset.entries.map { it to context.getString(it.labelRes) }
         showOptionMenu(anchor, options, currentOverscan) { selected ->
             onSelectOverscan?.invoke(selected)
         }
@@ -1158,9 +1092,5 @@ class ExtraKeysBar @JvmOverloads constructor(
     companion object {
         private const val COL_LEFT = "col_left"
         private const val COL_RIGHT = "col_right"
-        private val F_KEY_SHORT_HINTS = arrayOf(
-            "Help", "Setup", "Srch", "Fltr", "Tree",
-            "Sort", "Nic-", "Nic+", "Kill", "Quit",
-        )
     }
 }

@@ -116,11 +116,8 @@ static unsigned short clamp_u16(jint v, unsigned short min_v, unsigned short fal
 }
 
 static void close_inherited_fds(void) {
-#ifdef __NR_close_range
-    if (syscall(__NR_close_range, 3U, ~0U, 0U) == 0) {
-        return;
-    }
-#endif
+    // Do not call close_range() via syscall(): Android's app seccomp filter sends SIGSYS (exit 159)
+    // on disallowed syscall 436 (e.g. Android 11 / API 30). Always use the safe /proc/self/fd loop.
     int proc_fd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (proc_fd >= 0) {
         char buf[2048];

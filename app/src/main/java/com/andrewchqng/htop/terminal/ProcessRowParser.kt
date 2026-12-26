@@ -4,15 +4,18 @@ object ProcessRowParser {
 
     private val PID_TOKEN_REGEX = Regex("""\bPID\b""")
 
-    fun extractPid(rows: List<String>, targetRow: Int): Int? {
-        if (targetRow !in rows.indices) {
+    fun extractPid(rows: List<String>, targetRow: Int): Int? =
+        extractPid(rows.size, rows::get, targetRow)
+
+    fun extractPid(rowCount: Int, rowAt: (Int) -> String, targetRow: Int): Int? {
+        if (targetRow !in 0 until rowCount) {
             return null
         }
-        val target = rows[targetRow]
+        val target = rowAt(targetRow)
         if (target.isBlank()) {
             return null
         }
-        val (startCol, endCol) = findPidHeaderAbove(rows, targetRow) ?: return null
+        val (startCol, endCol) = findPidHeaderAbove(rowAt, targetRow) ?: return null
         if (target.length <= startCol) {
             return null
         }
@@ -42,9 +45,9 @@ object ProcessRowParser {
         return raw.toIntOrNull()?.takeIf { it > 0 }
     }
 
-    private fun findPidHeaderAbove(rows: List<String>, targetRow: Int): Pair<Int, Int>? {
+    private fun findPidHeaderAbove(rowAt: (Int) -> String, targetRow: Int): Pair<Int, Int>? {
         for (r in targetRow - 1 downTo 0) {
-            val line = rows[r]
+            val line = rowAt(r)
             val match = PID_TOKEN_REGEX.find(line) ?: continue
             // Ensure this looks like an htop/top column header line (multiple column tokens)
             if (line.contains("USER") || line.contains("PRI") || line.contains("Command") || line.contains("ARGS")) {

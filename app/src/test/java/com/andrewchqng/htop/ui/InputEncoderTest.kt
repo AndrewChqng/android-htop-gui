@@ -193,4 +193,57 @@ class InputEncoderTest {
             ),
         )
     }
+
+    @Test
+    fun testRepeatedArrowsAndPasteAndAppKeypad() {
+        assertEquals(
+            "\u001B[B\u001B[B\u001B[B",
+            ascii(InputEncoder.encodeRepeatedArrow(KeyEvent.KEYCODE_DPAD_DOWN, 3, appCursorKeys = false)),
+        )
+        assertEquals(
+            "\u001BOA\u001BOA",
+            ascii(InputEncoder.encodeRepeatedArrow(KeyEvent.KEYCODE_DPAD_UP, 2, appCursorKeys = true)),
+        )
+        assertNull(InputEncoder.encodeRepeatedArrow(KeyEvent.KEYCODE_DPAD_UP, 0, appCursorKeys = false))
+        assertNull(InputEncoder.encodeRepeatedArrow(KeyEvent.KEYCODE_A, 2, appCursorKeys = false))
+
+        assertEquals(
+            "hello",
+            ascii(InputEncoder.encodePaste("hello", bracketedPasteMode = false)),
+        )
+        assertEquals(
+            "\u001B[200~hello\u001B[201~",
+            ascii(InputEncoder.encodePaste("hello", bracketedPasteMode = true)),
+        )
+        assertEquals(0, InputEncoder.encodePaste("", bracketedPasteMode = true).size)
+
+        assertEquals(
+            "\u001BOp",
+            ascii(
+                InputEncoder.encodeKeyEvent(
+                    KeyEvent.KEYCODE_NUMPAD_0,
+                    0,
+                    ctrl = false,
+                    alt = false,
+                    shift = false,
+                    appCursorKeys = false,
+                    appKeypad = true,
+                ),
+            ),
+        )
+        assertEquals(
+            "\u001BOM",
+            ascii(
+                InputEncoder.encodeKeyEvent(
+                    KeyEvent.KEYCODE_NUMPAD_ENTER,
+                    0,
+                    ctrl = false,
+                    alt = false,
+                    shift = false,
+                    appCursorKeys = false,
+                    appKeypad = true,
+                ),
+            ),
+        )
+    }
 }

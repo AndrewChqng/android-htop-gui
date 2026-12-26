@@ -322,7 +322,7 @@ jobs:
           | --- | --- | --- | --- | --- | --- |
           | **standard** | Android 7.0+ | API 24–37 | API 37 | `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal` | Recommended; includes Shizuku support |
           | **legacy** | Android 5.0–6.0 | API 21–37 | API 37 | `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal` | Root / unprivileged only (no Shizuku) |
-          | **classic** | Android 4.1–4.4 | API 16–37 | API 37 | `armeabi-v7a`, `x86`, `universal` | Root / unprivileged only (32-bit, sideload; NDK r23c) |
+          | **classic** | Android 4.1–4.4 | API 16–37 | API 37 | `armeabi-v7a`, `x86`, `universal` | Root / unprivileged only (32-bit; NDK r23c) |
 
           EOF
           if [ -f "$changelog" ]; then

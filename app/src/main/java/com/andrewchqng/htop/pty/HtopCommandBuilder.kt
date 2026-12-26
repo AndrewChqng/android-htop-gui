@@ -45,6 +45,39 @@ object HtopCommandBuilder {
         appendQuotedArgs(args)
     }
 
+    private fun StringBuilder.appendPortableUid() {
+        append("TMP_UID=\$(id -u 2>/dev/null || id 2>/dev/null); ")
+        append("TMP_UID=\${TMP_UID#uid=}; TMP_UID=\${TMP_UID%%[^0-9]*}; TMP_UID=\${TMP_UID:-0}; ")
+    }
+
+    private fun StringBuilder.appendConfigAndHomeExports(configDir: String, homeDir: String) {
+        if (configDir.startsWith("/data/local/tmp/") || homeDir.startsWith("/data/local/tmp/")) {
+            val baseDir = configDir.substringBeforeLast('/').takeIf { it.startsWith("/data/local/tmp/") }
+                ?: "/data/local/tmp/.android-htop-shizuku"
+            val cfgLeaf = configDir.substringAfterLast('/').ifEmpty { "config" }
+            val homeLeaf = homeDir.substringAfterLast('/').ifEmpty { "home" }
+            appendPortableUid()
+            append("CFG_BASE=").append(shellQuoteSingle(baseDir)).append("-\"\$TMP_UID\"; ")
+            append("mkdir -p \"\$CFG_BASE\" 2>/dev/null && chmod 700 \"\$CFG_BASE\" 2>/dev/null || true; ")
+            append("if [ ! -L \"\$CFG_BASE\" ] && [ -d \"\$CFG_BASE\" ] && [ -O \"\$CFG_BASE\" ] && [ -w \"\$CFG_BASE\" ]; then ")
+            append("SAFE_CFG=\"\$CFG_BASE/").append(cfgLeaf).append("\"; ")
+            append("SAFE_HOME=\"\$CFG_BASE/").append(homeLeaf).append("\"; ")
+            append("mkdir -p \"\$SAFE_CFG\" \"\$SAFE_CFG/htop\" \"\$SAFE_HOME\" 2>/dev/null && ")
+            append("chmod 700 \"\$SAFE_CFG\" \"\$SAFE_CFG/htop\" \"\$SAFE_HOME\" 2>/dev/null || true; ")
+            append("if [ ! -L \"\$SAFE_CFG\" ] && [ -d \"\$SAFE_CFG\" ] && [ -O \"\$SAFE_CFG\" ]; then ")
+            append("export XDG_CONFIG_HOME=\"\$SAFE_CFG\"; fi; ")
+            append("if [ ! -L \"\$SAFE_HOME\" ] && [ -d \"\$SAFE_HOME\" ] && [ -O \"\$SAFE_HOME\" ]; then ")
+            append("export HOME=\"\$SAFE_HOME\"; fi; ")
+            append("fi; ")
+        } else {
+            val quotedConfig = shellQuoteSingle(configDir)
+            val quotedHome = shellQuoteSingle(homeDir)
+            append("mkdir -p ").append(quotedConfig).append(" ").append(shellQuoteSingle("$configDir/htop")).append(" 2>/dev/null || true; ")
+            append("export XDG_CONFIG_HOME=").append(quotedConfig).append("; ")
+            append("export HOME=").append(quotedHome).append("; ")
+        }
+    }
+
     @SuppressLint("SdCardPath")
     fun buildCommand(
         configDir: String,
@@ -54,9 +87,6 @@ object HtopCommandBuilder {
         mode: MonitorMode = MonitorMode.HTOP,
         bundledHtopPath: String? = null,
     ): String {
-        val quotedConfig = shellQuoteSingle(configDir)
-        val quotedHome = shellQuoteSingle(homeDir)
-
         val inner = StringBuilder().apply {
             append("export TERM=xterm-256color; ")
             append("export COLORTERM=truecolor; ")
@@ -65,9 +95,7 @@ object HtopCommandBuilder {
             append("for d in /system_ext/etc/terminfo /system/etc/terminfo /etc/terminfo /data/data/com.termux/files/usr/share/terminfo; do ")
             append("if [ -d \"\$d\" ]; then export TERMINFO=\"\$d\"; break; fi; ")
             append("done; ")
-            append("mkdir -p ").append(quotedConfig).append(" ").append(shellQuoteSingle("$configDir/htop")).append(" 2>/dev/null || true; ")
-            append("export XDG_CONFIG_HOME=").append(quotedConfig).append("; ")
-            append("export HOME=").append(quotedHome).append("; ")
+            appendConfigAndHomeExports(configDir, homeDir)
 
             when (mode) {
                 MonitorMode.HTOP -> {
@@ -111,8 +139,7 @@ object HtopCommandBuilder {
                         append("exec \"\$BUNDLED\"")
                         appendQuotedArgs(extraArgs)
                         append("; elif [ -w /data/local/tmp ]; then ")
-                        append("TMP_UID=\$(id -u 2>/dev/null || id 2>/dev/null); ")
-                        append("TMP_UID=\${TMP_UID#uid=}; TMP_UID=\${TMP_UID%%[^0-9]*}; TMP_UID=\${TMP_UID:-0}; ")
+                        appendPortableUid()
                         append("TMP_DIR=\"/data/local/tmp/.android-htop-\$TMP_UID\"; ")
                         append("mkdir -p \"\$TMP_DIR\" 2>/dev/null && chmod 700 \"\$TMP_DIR\" 2>/dev/null || true; ")
                         append("if [ ! -L \"\$TMP_DIR\" ] && [ -d \"\$TMP_DIR\" ] && [ -O \"\$TMP_DIR\" ] && [ -w \"\$TMP_DIR\" ]; then ")

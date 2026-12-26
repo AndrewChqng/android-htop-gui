@@ -11,19 +11,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -35,6 +31,7 @@ import androidx.core.view.isVisible
 import com.andrewchqng.htop.pty.BackendFlavor
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.MonitorMode
+import com.andrewchqng.htop.pty.RootCmdlineReader
 import com.andrewchqng.htop.pty.SessionAutoFallbackPolicy
 import com.andrewchqng.htop.pty.SessionExitGuidance
 import com.andrewchqng.htop.pty.TerminalSessionController
@@ -43,13 +40,13 @@ import com.andrewchqng.htop.ui.ExtraKeysBar
 import com.andrewchqng.htop.ui.FirstUseGuideDialog
 import com.andrewchqng.htop.ui.FirstUseGuidePolicy
 import com.andrewchqng.htop.ui.InputEncoder
+import com.andrewchqng.htop.ui.SandboxNoticeBar
 import com.andrewchqng.htop.ui.TerminalFont
 import com.andrewchqng.htop.ui.TerminalView
 import com.andrewchqng.htop.ui.TvMenuState
 import com.andrewchqng.htop.ui.TvOverscanPreset
 import com.andrewchqng.htop.ui.UiTheme
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
 
@@ -146,7 +143,11 @@ class MainActivity : Activity() {
             onClose = ::finish,
         )
 
-        sandboxNoticeBar = buildSandboxNoticeBar()
+        sandboxNoticeBar = SandboxNoticeBar.create(
+            context = this,
+            onSelectShizuku = ::selectBackend,
+            onDismiss = { sandboxNoticeDismissed = true },
+        )
 
         terminalView = TerminalView(this).apply {
             fontSizeSp = savedFontSp
@@ -296,7 +297,8 @@ class MainActivity : Activity() {
         if (uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) {
             return true
         }
-        return packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -376,8 +378,24 @@ class MainActivity : Activity() {
             appPrefs.saveFontSizeSp(newSize)
         }
 
-        terminalView.onCopyLine = { line, pid ->
-            if (pid != null && monitorMode != MonitorMode.TOP && activeBackend != ExecutionBackend.NON_ROOT) {
+        terminalView.onPasteRequested = {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clipText = clipboard?.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+            if (!clipText.isNullOrEmpty()) {
+                val bracketed = sessionController.emulator
+                    ?.let { synchronized(it.lock) { it.buffer.bracketedPasteMode } } ?: false
+                val bytes = InputEncoder.encodePaste(clipText, bracketed)
+                if (bytes.isNotEmpty()) {
+                    sessionController.write(bytes)
+                }
+            }
+        }
+
+        terminalView.onCopyLine = { line, pid, mayBeTruncated ->
+            if (mayBeTruncated && pid != null && monitorMode != MonitorMode.TOP && activeBackend != ExecutionBackend.NON_ROOT) {
                 val backendSnapshot = activeBackend
                 Thread({
                     val full = resolveFullProcessCommand(pid, backendSnapshot) ?: line
@@ -640,62 +658,13 @@ class MainActivity : Activity() {
             return null
         }
         return if (backend == ExecutionBackend.ROOT) {
-            readProcCommandAsRoot(pid)
+            RootCmdlineReader.read(pid)
         } else if (backend == ExecutionBackend.NON_ROOT) {
             null
         } else {
             sessionController.readProcessCommand(pid)
         }
     }
-
-    private fun readProcCommandAsRoot(pid: Int): String? = runCatching {
-        val cmd = "if [ -r /proc/$pid/cmdline ]; then tr '\\000' ' ' < /proc/$pid/cmdline; elif [ -r /proc/$pid/comm ]; then cat /proc/$pid/comm; fi"
-        val pb = ProcessBuilder("/system/bin/sh", "-c", "su -c ${com.andrewchqng.htop.pty.HtopCommandBuilder.shellQuoteSingle(cmd)}")
-        pb.redirectErrorStream(false)
-        val proc = pb.start()
-        val outputHolder = arrayOf("")
-        val reader = Thread {
-            outputHolder[0] = runCatching {
-                proc.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                    val buf = CharArray(8192)
-                    val sb = StringBuilder()
-                    var total = 0
-                    while (total < buf.size) {
-                        val n = reader.read(buf, 0, buf.size - total)
-                        if (n <= 0) break
-                        sb.append(buf, 0, n)
-                        total += n
-                    }
-                    sb.toString().trim()
-                }
-            }.getOrDefault("")
-        }.apply {
-            isDaemon = true
-            start()
-        }
-        val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            proc.waitFor(COPY_CMDLINE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        } else {
-            val deadline = SystemClock.elapsedRealtime() + COPY_CMDLINE_TIMEOUT_MS
-            var done = false
-            while (SystemClock.elapsedRealtime() < deadline) {
-                try {
-                    proc.exitValue()
-                    done = true
-                    break
-                } catch (_: IllegalThreadStateException) {
-                    Thread.sleep(20)
-                }
-            }
-            done
-        }
-        if (!finished) {
-            proc.destroy()
-            return@runCatching null
-        }
-        reader.join(100)
-        outputHolder[0].takeIf { it.isNotEmpty() }
-    }.getOrNull()
 
     private fun copySnapshotToClipboard() {
         val snapshot = sessionController.emulator?.let { emu ->
@@ -828,66 +797,6 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun buildSandboxNoticeBar(): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(UiTheme.BAR_BG)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            visibility = View.GONE
-        }
-        val msg = TextView(this).apply {
-            setText(R.string.sandbox_notice_text)
-            setTextColor(UiTheme.TEXT_MUTED)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.MONOSPACE
-            maxLines = 2
-        }
-        bar.addView(
-            msg,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                UiTheme.setMarginEnd(this, dp(6))
-            },
-        )
-        val shizukuBackend = BackendFlavor.shizukuBackendOrNull()
-        if (shizukuBackend != null) {
-            val shzBtn = TextView(this).apply {
-                setText(R.string.sandbox_notice_shizuku)
-                setTextColor(UiTheme.CYAN_TEXT)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                background = UiTheme.createPillDrawable(this@MainActivity, UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE)
-                setPadding(dp(8), dp(3), dp(8), dp(3))
-                isFocusable = true
-                setOnClickListener { selectBackend(shizukuBackend) }
-            }
-            bar.addView(
-                shzBtn,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    UiTheme.setMarginEnd(this, dp(6))
-                },
-            )
-        }
-        val dismissBtn = TextView(this).apply {
-            text = "×"
-            contentDescription = getString(R.string.sandbox_notice_dismiss)
-            setTextColor(UiTheme.TEXT_MUTED)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setPadding(dp(6), dp(2), dp(6), dp(2))
-            isFocusable = true
-            setOnClickListener {
-                sandboxNoticeDismissed = true
-                bar.isVisible = false
-            }
-        }
-        bar.addView(
-            dismissBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        return bar
-    }
-
     private fun updateSandboxNoticeVisibility() {
         sandboxNoticeBar.isVisible =
             activeBackend == ExecutionBackend.NON_ROOT &&
@@ -921,7 +830,7 @@ class MainActivity : Activity() {
         val info = DebugInfoFormatter.format(
             versionName = versionName,
             versionCode = versionCode,
-            flavor = BackendFlavor.FLAVOR_NAME,
+            flavor = getString(R.string.flavor_name),
             androidRelease = Build.VERSION.RELEASE ?: "unknown",
             sdkInt = Build.VERSION.SDK_INT,
             deviceModel = Build.MODEL ?: "unknown",
@@ -1000,6 +909,5 @@ class MainActivity : Activity() {
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"
         private const val BACK_EXIT_WINDOW_MS = 2000L
         private const val RESIZE_WINCH_SETTLE_MS = 120L
-        private const val COPY_CMDLINE_TIMEOUT_MS = 400L
     }
 }

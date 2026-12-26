@@ -49,4 +49,22 @@ class ProcessRowParserTest {
         assertNull(ProcessRowParser.extractPid(badRows, 2))
         assertNull(ProcessRowParser.extractPid(badRows, 99))
     }
+
+    @Test
+    fun lazyRowProviderOnlyReadsTargetAndHeaderRows() {
+        val rows = listOf(
+            "header0",
+            "header1",
+            "  PID USER Command",
+            "  123 root init",
+            "  456 root tail",
+        )
+        val accessed = mutableListOf<Int>()
+        val pid = ProcessRowParser.extractPid(rows.size, { idx ->
+            accessed += idx
+            rows[idx]
+        }, 3)
+        assertEquals(123, pid)
+        assertEquals(listOf(3, 2), accessed)
+    }
 }

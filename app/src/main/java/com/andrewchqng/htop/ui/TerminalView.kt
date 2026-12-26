@@ -55,7 +55,8 @@ class TerminalView @JvmOverloads constructor(
     var onGridSizeChanged: ((rows: Int, cols: Int, widthPx: Int, heightPx: Int) -> Unit)? = null
     var onFontSizeChanged: ((Float) -> Unit)? = null
     var onToggleToolbarFocus: (() -> Unit)? = null
-    var onCopyLine: ((text: String, pid: Int?) -> Unit)? = null
+    var onCopyLine: ((text: String, pid: Int?, mayBeTruncated: Boolean) -> Unit)? = null
+    var onPasteRequested: (() -> Unit)? = null
     var enablePidLookup: Boolean = true
     var modifierDelegate: ModifierDelegate? = null
 
@@ -131,7 +132,9 @@ class TerminalView @JvmOverloads constructor(
     private var snapChars = IntArray(0)
     private var snapFg = IntArray(0)
     private var snapBg = IntArray(0)
-    private var snapAttrs = IntArray(0)
+    private var snapAttrs = ByteArray(0)
+    private var snapRowHasBg = BooleanArray(0)
+    private var snapRowHasText = BooleanArray(0)
     private var rowCharScratch = CharArray(256)
 
     // Gesture & mouse state
@@ -177,16 +180,20 @@ class TerminalView @JvmOverloads constructor(
                 val (steps, rem) = TouchScrollHelper.consumeSteps(accumDy, vStep)
                 accumDy = rem
                 val clamped = steps.coerceIn(-MAX_FLING_STEPS_PER_FRAME, MAX_FLING_STEPS_PER_FRAME)
-                val key = if (clamped < 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
-                repeat(abs(clamped)) { sendArrowKey(key) }
+                if (clamped != 0) {
+                    val key = if (clamped < 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
+                    sendArrowKey(key, abs(clamped))
+                }
             } else if (scrollAxis == ScrollAxis.HORIZONTAL && dx != 0) {
                 accumDx += dx
                 val hStep = (cellWidth * 1.5f).coerceAtLeast(16f)
                 val (steps, rem) = TouchScrollHelper.consumeSteps(accumDx, hStep)
                 accumDx = rem
                 val clamped = steps.coerceIn(-MAX_FLING_STEPS_PER_FRAME, MAX_FLING_STEPS_PER_FRAME)
-                val key = if (clamped < 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
-                repeat(abs(clamped)) { sendArrowKey(key) }
+                if (clamped != 0) {
+                    val key = if (clamped < 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                    sendArrowKey(key, abs(clamped))
+                }
             }
 
             if (!scroller.isFinished) {
@@ -196,11 +203,11 @@ class TerminalView @JvmOverloads constructor(
     }
     private val pendingLongPress = Runnable {
         if (!touchMoved && !multiTouchUsed && !isScaling) {
-            val (line, pid) = readLogicalLineAndPid(longPressRow)
+            val (line, pid, mayBeTruncated) = readLogicalLineAndPid(longPressRow)
             if (line.isNotBlank()) {
                 longPressTriggered = true
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                onCopyLine?.invoke(line, pid)
+                onCopyLine?.invoke(line, pid, mayBeTruncated)
             }
         }
     }
@@ -247,7 +254,12 @@ class TerminalView @JvmOverloads constructor(
             snapChars = IntArray(total)
             snapFg = IntArray(total)
             snapBg = IntArray(total)
-            snapAttrs = IntArray(total)
+            snapAttrs = ByteArray(total)
+            snapValid = false
+        }
+        if (snapRowHasBg.size < safeRows) {
+            snapRowHasBg = BooleanArray(safeRows)
+            snapRowHasText = BooleanArray(safeRows)
             snapValid = false
         }
         val minScratch = safeCols * 2
@@ -392,6 +404,25 @@ class TerminalView @JvmOverloads constructor(
                     scr.fg.copyInto(snapFg, off, off, off + cols)
                     scr.bg.copyInto(snapBg, off, off, off + cols)
                     scr.attrs.copyInto(snapAttrs, off, off, off + cols)
+                    var hasBg = false
+                    var hasText = false
+                    for (c in 0 until cols) {
+                        val idx = off + c
+                        val attrs = snapAttrs[idx].toInt() and 0xFF
+                        if (!hasBg && effectiveBg(snapFg[idx], snapBg[idx], attrs) != TerminalColors.DEFAULT_BG) {
+                            hasBg = true
+                        }
+                        if (!hasText) {
+                            val cp = snapChars[idx]
+                            val hasDecor = (attrs and (TerminalBuffer.ATTR_UNDERLINE or TerminalBuffer.ATTR_STRIKETHROUGH)) != 0
+                            if ((cp > ' '.code || hasDecor) && (attrs and TerminalBuffer.ATTR_INVISIBLE) == 0) {
+                                hasText = true
+                            }
+                        }
+                        if (hasBg && hasText) break
+                    }
+                    snapRowHasBg[r] = hasBg
+                    snapRowHasText[r] = hasText
                 }
             }
             buf.clearDirty()
@@ -403,39 +434,49 @@ class TerminalView @JvmOverloads constructor(
         }
 
         for (r in 0 until rows) {
+            val rowHasBg = snapRowHasBg[r]
+            val rowHasText = snapRowHasText[r]
+            if (!rowHasBg && !rowHasText) {
+                continue
+            }
             val rowOff = r * cols
             val top = originY + r * cellHeight
             val bottom = top + cellHeight
             val baseline = top + baselineOffset
 
             // 1. Background fill runs
-            var c = 0
-            while (c < cols) {
-                val idx = rowOff + c
-                val effBg = effectiveBg(snapFg[idx], snapBg[idx], snapAttrs[idx])
-                var runEnd = c + 1
-                while (runEnd < cols) {
-                    val nIdx = rowOff + runEnd
-                    if (effectiveBg(snapFg[nIdx], snapBg[nIdx], snapAttrs[nIdx]) != effBg) {
-                        break
+            if (rowHasBg) {
+                var c = 0
+                while (c < cols) {
+                    val idx = rowOff + c
+                    val effBg = effectiveBg(snapFg[idx], snapBg[idx], snapAttrs[idx].toInt() and 0xFF)
+                    var runEnd = c + 1
+                    while (runEnd < cols) {
+                        val nIdx = rowOff + runEnd
+                        if (effectiveBg(snapFg[nIdx], snapBg[nIdx], snapAttrs[nIdx].toInt() and 0xFF) != effBg) {
+                            break
+                        }
+                        runEnd++
                     }
-                    runEnd++
+                    if (effBg != TerminalColors.DEFAULT_BG) {
+                        bgPaint.color = effBg
+                        canvas.drawRect(
+                            originX + c * cellWidth,
+                            top,
+                            originX + runEnd * cellWidth,
+                            bottom,
+                            bgPaint,
+                        )
+                    }
+                    c = runEnd
                 }
-                if (effBg != TerminalColors.DEFAULT_BG) {
-                    bgPaint.color = effBg
-                    canvas.drawRect(
-                        originX + c * cellWidth,
-                        top,
-                        originX + runEnd * cellWidth,
-                        bottom,
-                        bgPaint,
-                    )
-                }
-                c = runEnd
             }
 
             // 2. Foreground text runs (batch contiguous ASCII, place non-ASCII/wide individually)
-            c = 0
+            if (!rowHasText) {
+                continue
+            }
+            var c = 0
             while (c < cols) {
                 val idx = rowOff + c
                 val cp = snapChars[idx]
@@ -443,7 +484,7 @@ class TerminalView @JvmOverloads constructor(
                     c++
                     continue
                 }
-                val attrs = snapAttrs[idx]
+                val attrs = snapAttrs[idx].toInt() and 0xFF
                 if ((attrs and TerminalBuffer.ATTR_INVISIBLE) != 0) {
                     c++
                     continue
@@ -460,7 +501,7 @@ class TerminalView @JvmOverloads constructor(
                     while (c < cols) {
                         val nIdx = rowOff + c
                         val nCp = snapChars[nIdx]
-                        val nAttrs = snapAttrs[nIdx]
+                        val nAttrs = snapAttrs[nIdx].toInt() and 0xFF
                         if (nCp == TerminalBuffer.WIDE_CONTINUATION || nCp > ' '.code ||
                             nAttrs != attrs ||
                             effectiveFg(snapFg[nIdx], snapBg[nIdx], nAttrs) != effFg
@@ -482,7 +523,7 @@ class TerminalView @JvmOverloads constructor(
                     while (c < cols) {
                         val nIdx = rowOff + c
                         val nCp = snapChars[nIdx]
-                        val nAttrs = snapAttrs[nIdx]
+                        val nAttrs = snapAttrs[nIdx].toInt() and 0xFF
                         if (nCp !in 0x20..0x7E || nAttrs != attrs ||
                             effectiveFg(snapFg[nIdx], snapBg[nIdx], nAttrs) != effFg
                         ) {
@@ -642,22 +683,29 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
-    private fun readLogicalLineAndPid(rowZeroBased: Int): Pair<String, Int?> {
-        val emu = emulator ?: return "" to null
+    private fun isAppKeypad(): Boolean {
+        val emu = emulator ?: return false
+        synchronized(emu.lock) {
+            return emu.buffer.applicationKeypad
+        }
+    }
+
+    private fun readLogicalLineAndPid(rowZeroBased: Int): Triple<String, Int?, Boolean> {
+        val emu = emulator ?: return Triple("", null, false)
         return synchronized(emu.lock) {
             val buf = emu.buffer
             if (buf.rows <= 0) {
-                return@synchronized "" to null
+                return@synchronized Triple("", null, false)
             }
             val target = rowZeroBased.coerceIn(0, buf.rows - 1)
             val text = buf.logicalLineText(target)
+            val mayBeTruncated = buf.isLogicalLineFullWidth(target)
             val pid = if (enablePidLookup) {
-                val rows = List(buf.rows) { r -> buf.rowText(r) }
-                ProcessRowParser.extractPid(rows, target)
+                ProcessRowParser.extractPid(buf.rows, buf::rowText, target)
             } else {
                 null
             }
-            text to pid
+            Triple(text, pid, mayBeTruncated)
         }
     }
 
@@ -756,7 +804,7 @@ class TerminalView @JvmOverloads constructor(
                         accumDy = rem
                         if (steps != 0) {
                             val key = if (steps < 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
-                            repeat(abs(steps)) { sendArrowKey(key) }
+                            sendArrowKey(key, abs(steps))
                         }
                     } else if (scrollAxis == ScrollAxis.HORIZONTAL) {
                         accumDx += dx
@@ -765,7 +813,7 @@ class TerminalView @JvmOverloads constructor(
                         accumDx = rem
                         if (steps != 0) {
                             val key = if (steps < 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
-                            repeat(abs(steps)) { sendArrowKey(key) }
+                            sendArrowKey(key, abs(steps))
                         }
                     }
                 }
@@ -875,8 +923,11 @@ class TerminalView @JvmOverloads constructor(
                 if (vScroll != 0f) {
                     val steps = abs(vScroll).toInt().coerceIn(1, 5)
                     val down = vScroll < 0f
-                    repeat(steps) {
-                        sendWheelOrArrow(down = down, col = col, row = row, modifiers = mods)
+                    if (isMouseTrackingActive()) {
+                        val btn = if (down) InputEncoder.MOUSE_WHEEL_DOWN else InputEncoder.MOUSE_WHEEL_UP
+                        repeat(steps) { sendMouse(btn, col, row, pressed = true, modifiers = mods) }
+                    } else {
+                        sendArrowKey(if (down) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP, steps)
                     }
                     return true
                 }
@@ -900,24 +951,8 @@ class TerminalView @JvmOverloads constructor(
         return super.onGenericMotionEvent(event)
     }
 
-    private fun sendWheelOrArrow(down: Boolean, col: Int, row: Int, modifiers: Int = 0) {
-        if (isMouseTrackingActive()) {
-            val btn = if (down) InputEncoder.MOUSE_WHEEL_DOWN else InputEncoder.MOUSE_WHEEL_UP
-            sendMouse(btn, col, row, pressed = true, modifiers = modifiers)
-        } else {
-            sendArrowKey(if (down) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP)
-        }
-    }
-
-    private fun sendArrowKey(keyCode: Int) {
-        val bytes = InputEncoder.encodeKeyEvent(
-            keyCode = keyCode,
-            unicodeChar = 0,
-            ctrl = false,
-            alt = false,
-            shift = false,
-            appCursorKeys = isAppCursorKeys(),
-        )
+    private fun sendArrowKey(keyCode: Int, count: Int = 1) {
+        val bytes = InputEncoder.encodeRepeatedArrow(keyCode, count, isAppCursorKeys())
         if (bytes != null) {
             onInputBytes?.invoke(bytes)
         }
@@ -1050,29 +1085,34 @@ class TerminalView @JvmOverloads constructor(
                     return true
                 }
 
+                KeyEvent.KEYCODE_V -> if (shift && onPasteRequested != null) {
+                    onPasteRequested?.invoke()
+                    return true
+                }
+
                 KeyEvent.KEYCODE_C -> if (shift && onCopyLine != null) {
                     val emu = emulator
-                    val (text, pid) = if (emu != null) {
+                    val (text, pid, mayBeTruncated) = if (emu != null) {
                         synchronized(emu.lock) {
                             val buf = emu.buffer
                             val line = buf.logicalLineText(buf.cursorRow)
                             if (line.isNotBlank()) {
+                                val truncated = buf.isLogicalLineFullWidth(buf.cursorRow)
                                 val pid = if (enablePidLookup) {
-                                    val rows = List(buf.rows) { r -> buf.rowText(r) }
-                                    ProcessRowParser.extractPid(rows, buf.cursorRow)
+                                    ProcessRowParser.extractPid(buf.rows, buf::rowText, buf.cursorRow)
                                 } else {
                                     null
                                 }
-                                line to pid
+                                Triple(line, pid, truncated)
                             } else {
-                                buf.snapshotText() to null
+                                Triple(buf.snapshotText(), null, false)
                             }
                         }
                     } else {
-                        "" to null
+                        Triple("", null, false)
                     }
                     if (text.isNotBlank()) {
-                        onCopyLine?.invoke(text, pid)
+                        onCopyLine?.invoke(text, pid, mayBeTruncated)
                     }
                     return true
                 }
@@ -1094,6 +1134,7 @@ class TerminalView @JvmOverloads constructor(
             alt = alt,
             shift = shift,
             appCursorKeys = isAppCursorKeys(),
+            appKeypad = isAppKeypad() && !event.isNumLockOn,
         )
         if (bytes != null) {
             onInputBytes?.invoke(bytes)

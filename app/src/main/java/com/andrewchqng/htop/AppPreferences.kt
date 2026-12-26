@@ -36,11 +36,7 @@ class AppPreferences(context: Context) {
     }
 
     fun resolveMonitorMode(candidate: MonitorMode, bundledAvailable: Boolean): MonitorMode =
-        if (candidate == MonitorMode.BUNDLED_HTOP && !bundledAvailable) {
-            MonitorMode.HTOP
-        } else {
-            candidate
-        }
+        Companion.resolveMonitorMode(candidate, bundledAvailable)
 
     fun hasSavedMonitorMode(): Boolean = prefs.contains(KEY_MONITOR_MODE)
 
@@ -79,22 +75,13 @@ class AppPreferences(context: Context) {
     }
 
     fun parseRequestedBarVertical(intent: Intent?): Boolean? =
-        when (intent?.getStringExtra(EXTRA_BAR)?.lowercase()) {
-            "vertical", "left", "sidebar" -> true
-            "horizontal", "bottom" -> false
-            else -> null
-        }
+        parseBarVerticalValue(intent?.getStringExtra(EXTRA_BAR))
 
     fun parseRequestedBackend(intent: Intent?): ExecutionBackend? =
         BackendFlavor.parseBackendExtra(intent?.getStringExtra(EXTRA_BACKEND))
 
     fun parseRequestedMode(intent: Intent?): MonitorMode? =
-        when (intent?.getStringExtra(EXTRA_MODE)?.lowercase()) {
-            "htop", "system" -> MonitorMode.HTOP
-            "bundled", "bundled_htop", "arter97" -> MonitorMode.BUNDLED_HTOP
-            "top" -> MonitorMode.TOP
-            else -> null
-        }
+        parseModeValue(intent?.getStringExtra(EXTRA_MODE))
 
     fun parseRequestedOverscan(intent: Intent?): TvOverscanPreset? =
         TvOverscanPreset.parseExtra(intent?.getStringExtra(EXTRA_OVERSCAN))
@@ -106,13 +93,38 @@ class AppPreferences(context: Context) {
     }
 
     fun parseRequestedGuide(intent: Intent?): Boolean? =
-        when (intent?.getStringExtra(EXTRA_GUIDE)?.lowercase()) {
-            "show", "true", "1" -> true
-            "skip", "hide", "false", "0" -> false
-            else -> null
-        }
+        parseGuideValue(intent?.getStringExtra(EXTRA_GUIDE))
 
     companion object {
+        fun resolveMonitorMode(candidate: MonitorMode, bundledAvailable: Boolean): MonitorMode =
+            if (candidate == MonitorMode.BUNDLED_HTOP && !bundledAvailable) {
+                MonitorMode.HTOP
+            } else {
+                candidate
+            }
+
+        fun parseBarVerticalValue(raw: String?): Boolean? =
+            when (raw?.lowercase()) {
+                "vertical", "left", "sidebar" -> true
+                "horizontal", "bottom" -> false
+                else -> null
+            }
+
+        fun parseModeValue(raw: String?): MonitorMode? =
+            when (raw?.lowercase()) {
+                "htop", "system" -> MonitorMode.HTOP
+                "bundled", "bundled_htop", "arter97" -> MonitorMode.BUNDLED_HTOP
+                "top" -> MonitorMode.TOP
+                else -> null
+            }
+
+        fun parseGuideValue(raw: String?): Boolean? =
+            when (raw?.lowercase()) {
+                "show", "true", "1" -> true
+                "skip", "hide", "false", "0" -> false
+                else -> null
+            }
+
         private const val PREFS_NAME = "htop_prefs"
         private const val KEY_FONT_SP = "font_sp"
         private const val KEY_FONT_ID = "terminal_font_id"

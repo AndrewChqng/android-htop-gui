@@ -90,4 +90,20 @@
     <string name="sandbox_notice_text">Non-root sandbox: Android hides other apps\' processes.</string>
     <string name="sandbox_notice_shizuku">Use Shizuku</string>
     <string name="sandbox_notice_dismiss">Dismiss</string>
+    <string name="overscan_none">Overscan: Off (0%)</string>
+    <string name="overscan_compact">Overscan: Compact (2.5%)</string>
+    <string name="overscan_standard">Overscan: Standard (5%)</string>
+    <string name="overscan_wide">Overscan: Wide (7.5%)</string>
+    <string-array name="fkey_short_hints">
+        <item>Help</item>
+        <item>Setup</item>
+        <item>Srch</item>
+        <item>Fltr</item>
+        <item>Tree</item>
+        <item>Sort</item>
+        <item>Nic-</item>
+        <item>Nic+</item>
+        <item>Kill</item>
+        <item>Quit</item>
+    </string-array>
 </resources>
