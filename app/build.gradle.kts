@@ -21,14 +21,14 @@ android {
     compileSdk = 37
     ndkVersion = if (enableClassic) "23.2.8568313" else "28.2.13676358"
 
-    val baseVersionCode = 17
+    val baseVersionCode = 18
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 37
         versionCode = baseVersionCode * 10 + 2
-        versionName = "1.5.9"
+        versionName = "1.5.10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -56,9 +56,6 @@ android {
                 versionCode = baseVersionCode * 10
                 resValue("integer", "app_version_code", (baseVersionCode * 10).toString())
                 versionNameSuffix = "-classic"
-                ndk {
-                    abiFilters += listOf("armeabi-v7a", "x86")
-                }
             }
         }
     }
@@ -71,9 +68,13 @@ android {
 
     splits {
         abi {
-            isEnable = !enableClassic
+            isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            if (enableClassic) {
+                include("armeabi-v7a", "x86")
+            } else {
+                include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            }
             isUniversalApk = true
         }
     }
@@ -231,6 +232,14 @@ tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(ensureBundledHtop)
 }
 
+if (enableClassic) {
+    androidComponents {
+        onVariants(selector().withFlavor("distribution" to "classic")) { variant ->
+            variant.packaging.jniLibs.excludes.addAll(listOf("**/arm64-v8a/**", "**/x86_64/**"))
+        }
+    }
+}
+
 val releaseLegacySigning = android.signingConfigs.findByName("releaseLegacy")
 if (releaseLegacySigning != null) {
     androidComponents {
@@ -247,11 +256,25 @@ if (releaseLegacySigning != null) {
 
 // Workaround for AGP 9 with splits.abi.isEnable=true + isShrinkResources=true:
 // removes conflicting non-universal split .ap_ files before preBundle runs.
-val flavorPreBundleNames = setOf("buildStandardReleasePreBundle", "buildLegacyReleasePreBundle")
+val flavorPreBundleNames = buildSet {
+    add("buildStandardReleasePreBundle")
+    add("buildLegacyReleasePreBundle")
+    if (enableClassic) {
+        add("buildClassicReleasePreBundle")
+    }
+}
 tasks.matching { it.name in flavorPreBundleNames }.configureEach {
     doFirst {
-        val flavorDir = if (name.contains("Legacy")) "legacyRelease" else "standardRelease"
-        val minifyTask = if (name.contains("Legacy")) "minifyLegacyReleaseWithR8" else "minifyStandardReleaseWithR8"
+        val flavorDir = when {
+            name.contains("Classic") -> "classicRelease"
+            name.contains("Legacy") -> "legacyRelease"
+            else -> "standardRelease"
+        }
+        val minifyTask = when {
+            name.contains("Classic") -> "minifyClassicReleaseWithR8"
+            name.contains("Legacy") -> "minifyLegacyReleaseWithR8"
+            else -> "minifyStandardReleaseWithR8"
+        }
         val dir = layout.buildDirectory
             .dir("intermediates/shrunk_resources_proto_format/$flavorDir/$minifyTask")
             .get()

@@ -1,0 +1,3 @@
+- Split classic APKs by ABI (armeabi-v7a, x86, universal)
+- Fix packaging to exclude leaked 64-bit libraries from classic APKs and AABs
+- Enable classic AAB upload in Release and Play Console workflows

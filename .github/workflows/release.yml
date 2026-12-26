@@ -229,7 +229,7 @@ jobs:
           chmod 600 "$keystore_path"
           echo "path=$keystore_path" >> "$GITHUB_OUTPUT"
 
-      - name: Run classic unit tests, Lint, and signed Release APK
+      - name: Run classic unit tests, Lint, signed Release APKs, and AAB
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -240,13 +240,14 @@ jobs:
             testClassicDebugUnitTest \
             lintClassicDebug \
             assembleClassicRelease \
+            bundleClassicRelease \
             --console=plain
 
       - name: Clean up signing keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
-      - name: Verify classic APK signature
+      - name: Verify classic APK signatures and AAB contents
         run: |
           sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           APKSIGNER="$(find "$sdk_root/build-tools" -name apksigner | sort -V | tail -n1)"
@@ -254,12 +255,29 @@ jobs:
           for apk in app/build/outputs/apk/classic/release/*.apk; do
             "$APKSIGNER" verify --print-certs "$apk"
           done
+          python3 - <<'PY'
+          import pathlib, zipfile
+          aab = pathlib.Path("app/build/outputs/bundle/classicRelease/app-classic-release.aab")
+          assert aab.is_file() and aab.stat().st_size > 0, f"Missing AAB: {aab}"
+          with zipfile.ZipFile(aab) as z:
+              libs = sorted(n for n in z.namelist() if n.startswith("base/lib/"))
+          print("Classic AAB libs:", libs)
+          bad = [n for n in libs if "arm64-v8a" in n or "x86_64" in n]
+          assert not bad, f"Unexpected 64-bit libs leaked into classic AAB: {bad}"
+          PY
 
       - name: Upload classic APK as workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-apks-classic
           path: app/build/outputs/apk/classic/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload classic AAB as workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: play-store-aab-classic
+          path: app/build/outputs/bundle/classicRelease/app-classic-release.aab
           if-no-files-found: error
 
   publish-release:
@@ -304,7 +322,7 @@ jobs:
           | --- | --- | --- | --- | --- | --- |
           | **standard** | Android 7.0+ | API 24–37 | API 37 | `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal` | Recommended; includes Shizuku support |
           | **legacy** | Android 5.0–6.0 | API 21–37 | API 37 | `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal` | Root / unprivileged only (no Shizuku) |
-          | **classic** | Android 4.1–4.4 | API 16–37 | API 37 | `armeabi-v7a`, `x86` | Root / unprivileged only (32-bit, sideload; NDK r23c) |
+          | **classic** | Android 4.1–4.4 | API 16–37 | API 37 | `armeabi-v7a`, `x86`, `universal` | Root / unprivileged only (32-bit, sideload; NDK r23c) |
 
           EOF
           if [ -f "$changelog" ]; then

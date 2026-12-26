@@ -58,13 +58,24 @@ jobs:
         run: |
           mkdir -p play-aabs
           gh run download "$RELEASE_RUN_ID" -n play-store-aab -D play-aabs
+          if gh run download "$RELEASE_RUN_ID" -n play-store-aab-classic -D play-aabs 2>/dev/null; then
+            echo "Downloaded classic AAB artifact"
+          else
+            echo "No classic AAB artifact found for run $RELEASE_RUN_ID"
+          fi
           std_aab="$(find play-aabs -type f -name 'app-standard-release.aab' | head -n1)"
           leg_aab="$(find play-aabs -type f -name 'app-legacy-release.aab' | head -n1)"
+          cls_aab="$(find play-aabs -type f -name 'app-classic-release.aab' | head -n1)"
           [ -n "$std_aab" ] || { echo "ERROR: missing app-standard-release.aab" >&2; find play-aabs -maxdepth 3; exit 1; }
           [ -n "$leg_aab" ] || { echo "ERROR: missing app-legacy-release.aab" >&2; find play-aabs -maxdepth 3; exit 1; }
-          ls -lh "$leg_aab" "$std_aab"
-          echo "legacy=$leg_aab" >> "$GITHUB_OUTPUT"
-          echo "standard=$std_aab" >> "$GITHUB_OUTPUT"
+          aab_list="${leg_aab},${std_aab}"
+          if [ -n "$cls_aab" ]; then
+            aab_list="${cls_aab},${aab_list}"
+            ls -lh "$cls_aab" "$leg_aab" "$std_aab"
+          else
+            ls -lh "$leg_aab" "$std_aab"
+          fi
+          echo "aab_paths=$aab_list" >> "$GITHUB_OUTPUT"
 
       - name: Decode Play Console service account key
         id: sa
@@ -83,8 +94,7 @@ jobs:
       - name: Upload multi-AABs via Fastlane supply
         env:
           SA_KEY_PATH: ${{ steps.sa.outputs.path }}
-          LEGACY_AAB: ${{ steps.aabs.outputs.legacy }}
-          STANDARD_AAB: ${{ steps.aabs.outputs.standard }}
+          AAB_PATHS: ${{ steps.aabs.outputs.aab_paths }}
           PLAY_TRACK: ${{ inputs.track }}
           PLAY_STATUS: ${{ inputs.release_status }}
           SYNC_METADATA: ${{ inputs.sync_metadata }}
@@ -98,7 +108,7 @@ jobs:
             --json_key "$SA_KEY_PATH" \
             --track "$PLAY_TRACK" \
             --release_status "$PLAY_STATUS" \
-            --aab_paths "${LEGACY_AAB},${STANDARD_AAB}" \
+            --aab_paths "$AAB_PATHS" \
             --metadata_path fastlane/metadata/android \
             --skip_upload_apk true \
             --skip_upload_metadata "$skip_flag" \
