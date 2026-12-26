@@ -479,12 +479,15 @@ Java_com_andrewchqng_htop_pty_PtyNative_sendSignal(
         return -EINVAL;
     }
     int r1 = kill(-(pid_t)pid, sig);
-    int e1 = errno;
-    int r2 = kill((pid_t)pid, sig);
-    int e2 = errno;
-    if (r1 == 0 || r2 == 0) {
+    if (r1 == 0) {
         return 0;
     }
+    int e1 = errno;
+    int r2 = kill((pid_t)pid, sig);
+    if (r2 == 0) {
+        return 0;
+    }
+    int e2 = errno;
     return -(e2 != 0 ? e2 : e1);
 }
 

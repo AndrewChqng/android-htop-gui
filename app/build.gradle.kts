@@ -1,6 +1,7 @@
 import com.android.bundle.Commands.BuildApksResult
 import com.android.bundle.Targeting.SdkVersionTargeting
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.LocalDateTime
 import java.util.Properties
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -11,19 +12,23 @@ plugins {
     id("com.android.application")
 }
 
+val enableClassic = providers.gradleProperty("enableClassic")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+
 android {
     namespace = "com.andrewchqng.htop"
     compileSdk = 37
-    ndkVersion = "28.2.13676358"
+    ndkVersion = if (enableClassic) "23.2.8568313" else "28.2.13676358"
 
-    val baseVersionCode = 16
+    val baseVersionCode = 17
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 37
         versionCode = baseVersionCode * 10 + 2
-        versionName = "1.5.8"
+        versionName = "1.5.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -44,11 +49,29 @@ android {
             resValue("integer", "app_version_code", (baseVersionCode * 10 + 1).toString())
             versionNameSuffix = "-legacy"
         }
+        if (enableClassic) {
+            create("classic") {
+                dimension = "distribution"
+                minSdk = 16
+                versionCode = baseVersionCode * 10
+                resValue("integer", "app_version_code", (baseVersionCode * 10).toString())
+                versionNameSuffix = "-classic"
+                ndk {
+                    abiFilters += listOf("armeabi-v7a", "x86")
+                }
+            }
+        }
+    }
+
+    if (enableClassic) {
+        sourceSets.named("classic") {
+            kotlin.directories.add("src/legacy/java")
+        }
     }
 
     splits {
         abi {
-            isEnable = true
+            isEnable = !enableClassic
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
             isUniversalApk = true
@@ -163,6 +186,9 @@ val ensureBundledHtop = tasks.register<Exec>("ensureBundledHtop") {
         environment("API", targetApi)
     }
     onlyIf {
+        if (enableClassic) {
+            return@onlyIf false
+        }
         val recordedApi = if (versionsFile.exists()) {
             versionsFile.readLines()
                 .firstOrNull { it.startsWith("api=") }
@@ -179,6 +205,28 @@ val ensureBundledHtop = tasks.register<Exec>("ensureBundledHtop") {
     commandLine("bash", rootProject.file("scripts/build-bundled-htop.sh").absolutePath)
 }
 
+if (enableClassic) {
+    val verifyClassicBundledHtop = tasks.register("verifyClassicBundledHtop") {
+        val classicJniDir = layout.projectDirectory.dir("src/classic/jniLibs").asFile
+        val classicAbis = listOf("armeabi-v7a", "x86")
+        doLast {
+            val missing = classicAbis.filter { abi ->
+                !File(classicJniDir, "$abi/libhtop_bundled.so").exists()
+            }
+            if (missing.isNotEmpty()) {
+                error(
+                    "Missing API 16 bundled htop for ${missing.joinToString(", ")} under ${classicJniDir.path}. " +
+                        "Build them first with: API=16 ABIS=\"armeabi-v7a x86\" ANDROID_NDK_HOME=<ndk-r23c> " +
+                        "./scripts/build-bundled-htop.sh --jni-dir app/src/classic/jniLibs",
+                )
+            }
+        }
+    }
+    tasks.matching { it.name == "preBuild" }.configureEach {
+        dependsOn(verifyClassicBundledHtop)
+    }
+}
+
 tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(ensureBundledHtop)
 }
@@ -189,9 +237,16 @@ if (releaseLegacySigning != null) {
         onVariants(selector().withFlavor("distribution" to "legacy").withBuildType("release")) { variant ->
             variant.signingConfig.from(releaseLegacySigning)
         }
+        if (enableClassic) {
+            onVariants(selector().withFlavor("distribution" to "classic").withBuildType("release")) { variant ->
+                variant.signingConfig.from(releaseLegacySigning)
+            }
+        }
     }
 }
 
+// Workaround for AGP 9 with splits.abi.isEnable=true + isShrinkResources=true:
+// removes conflicting non-universal split .ap_ files before preBundle runs.
 val flavorPreBundleNames = setOf("buildStandardReleasePreBundle", "buildLegacyReleasePreBundle")
 tasks.matching { it.name in flavorPreBundleNames }.configureEach {
     doFirst {
@@ -291,7 +346,7 @@ listOf("standard" to "Standard", "legacy" to "Legacy").forEach { (flavorLower, f
                                 size = bytes.size.toLong()
                                 compressedSize = bytes.size.toLong()
                                 this.crc = crc
-                                time = 347158860000L
+                                timeLocal = LocalDateTime.of(1980, 1, 1, 0, 0, 0)
                             }
                             zipOut.putNextEntry(entry)
                             zipOut.write(bytes)
@@ -327,10 +382,16 @@ kotlin {
 
 tasks.register("testDebugUnitTest") {
     dependsOn("testStandardDebugUnitTest", "testLegacyDebugUnitTest")
+    if (enableClassic) {
+        dependsOn("testClassicDebugUnitTest")
+    }
 }
 
 tasks.register("lintDebug") {
     dependsOn("lintStandardDebug", "lintLegacyDebug")
+    if (enableClassic) {
+        dependsOn("lintClassicDebug")
+    }
 }
 
 dependencies {
@@ -338,6 +399,9 @@ dependencies {
     "standardImplementation"("dev.rikka.shizuku:api:13.1.5")
     "standardImplementation"("dev.rikka.shizuku:provider:13.1.5")
     "legacyImplementation"("androidx.core:core-ktx:1.15.0")
+    if (enableClassic) {
+        "classicImplementation"("androidx.core:core-ktx:1.12.0")
+    }
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core-ktx:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

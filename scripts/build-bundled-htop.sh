@@ -15,6 +15,8 @@
 #     runs autogen.sh/autoreconf when ./configure is absent (git checkouts), and
 #     touches archive markers so third_party/android-htop/build.sh performs zero
 #     network downloads.
+#   - Set SKIP_VERSIONS_UPDATE=1 to leave third_party/VERSIONS.txt untouched
+#     (automatically skipped for non-default ABI sets or API < 21 overrides).
 #
 set -euo pipefail
 
@@ -184,15 +186,64 @@ static inline int __android_htop_iswprint(wint_t __wc) {
 #endif
 EOF
 
-# Inject compat include and reproducible path-mapping flags into autoconf configure runs via
-# CONFIG_SITE without modifying the upstream third_party/android-htop submodule.
+# Inject API < 21 shims for stpcpy (htop Process.c) and twalk (ncurses lib_tparm.c cleanup).
+if [ "$API" -lt 21 ]; then
+  cat > "$COMPAT_INC_DIR/string.h" <<'EOF'
+#ifndef ANDROID_HTOP_COMPAT_STRING_H
+#define ANDROID_HTOP_COMPAT_STRING_H
+#ifdef __clang__
+#pragma clang system_header
+#endif
+#include_next <string.h>
+
+#if defined(__ANDROID__) && defined(__ANDROID_API__) && (__ANDROID_API__ < 21)
+static inline char *__android_htop_stpcpy(char *__dst, const char *__src) {
+    size_t __len = strlen(__src);
+    memcpy(__dst, __src, __len + 1);
+    return __dst + __len;
+}
+#undef stpcpy
+#define stpcpy(__dst, __src) __android_htop_stpcpy((__dst), (__src))
+#endif
+
+#endif
+EOF
+  cat > "$COMPAT_INC_DIR/search.h" <<'EOF'
+#ifndef ANDROID_HTOP_COMPAT_SEARCH_H
+#define ANDROID_HTOP_COMPAT_SEARCH_H
+#ifdef __clang__
+#pragma clang system_header
+#endif
+#include_next <search.h>
+
+#if defined(__ANDROID__) && defined(__ANDROID_API__) && (__ANDROID_API__ < 21)
+static inline void __android_htop_twalk_noop(
+    const void *__root,
+    void (*__action)(const void *, VISIT, int)
+) {
+    (void)__root;
+    (void)__action;
+}
+#undef twalk
+#define twalk(__root, __action) __android_htop_twalk_noop((__root), (__action))
+#endif
+
+#endif
+EOF
+else
+  rm -f "$COMPAT_INC_DIR/string.h" "$COMPAT_INC_DIR/search.h"
+fi
+
+# Inject compat include (API < 26) and reproducible path-mapping flags into autoconf configure
+# runs via CONFIG_SITE without modifying the upstream third_party/android-htop submodule.
+COMPAT_CFLAGS=""
+if [ "$API" -lt 26 ]; then
+  COMPAT_CFLAGS="-isystem $COMPAT_INC_DIR "
+fi
 CONFIG_SITE_FILE="$WORK_DIR/config.site"
 cat > "$CONFIG_SITE_FILE" <<EOF
-CFLAGS="\${CFLAGS:-} -isystem $COMPAT_INC_DIR -ffile-prefix-map=$WORK_DIR=/build -fdebug-prefix-map=$WORK_DIR=/build"
+CFLAGS="\${CFLAGS:-} ${COMPAT_CFLAGS}-ffile-prefix-map=$WORK_DIR=/build -fdebug-prefix-map=$WORK_DIR=/build"
 LDFLAGS="\${LDFLAGS:-} -Wl,--build-id=none"
-if [ "\${PACKAGE_NAME:-}" = "htop" ]; then
-  enable_affinity=yes
-fi
 EOF
 export CONFIG_SITE="$CONFIG_SITE_FILE"
 
@@ -338,15 +389,21 @@ BUILT_NDK="$(sed -n 's/^ndk=//p' "$SUBMODULE_DIR/dist/versions.txt")"
 BUILT_NCURSES="$(sed -n 's/^ncurses=//p' "$SUBMODULE_DIR/dist/versions.txt")"
 BUILT_HTOP="$(sed -n 's/^htop=//p' "$SUBMODULE_DIR/dist/versions.txt")"
 BUILT_API="$(sed -n 's/^api=//p' "$SUBMODULE_DIR/dist/versions.txt")"
-{
-  echo "submodule_commit=$SUBMODULE_COMMIT"
-  echo "ndk=$BUILT_NDK"
-  echo "ncurses=$BUILT_NCURSES"
-  [ -n "$ACTUAL_NCURSES_SHA256" ] && echo "ncurses_sha256=$ACTUAL_NCURSES_SHA256"
-  echo "htop=$BUILT_HTOP"
-  [ -n "$ACTUAL_HTOP_SHA256" ] && echo "htop_sha256=$ACTUAL_HTOP_SHA256"
-  echo "api=$BUILT_API"
-} > "$VERSIONS_FILE"
+DEFAULT_ABIS="arm64-v8a armeabi-v7a x86_64 x86"
+if [ "${SKIP_VERSIONS_UPDATE:-0}" = "1" ] || [ "$ABIS" != "$DEFAULT_ABIS" ] || [ "$API" -lt 21 ]; then
+  echo "==> Skipping $VERSIONS_FILE update (partial ABI set, API=$API, or SKIP_VERSIONS_UPDATE=1)"
+else
+  {
+    echo "submodule_commit=$SUBMODULE_COMMIT"
+    echo "ndk=$BUILT_NDK"
+    echo "ncurses=$BUILT_NCURSES"
+    [ -n "$ACTUAL_NCURSES_SHA256" ] && echo "ncurses_sha256=$ACTUAL_NCURSES_SHA256"
+    echo "htop=$BUILT_HTOP"
+    [ -n "$ACTUAL_HTOP_SHA256" ] && echo "htop_sha256=$ACTUAL_HTOP_SHA256"
+    echo "api=$BUILT_API"
+  } > "$VERSIONS_FILE"
+  echo "==> Updated $VERSIONS_FILE"
+  cat "$VERSIONS_FILE"
+fi
 
 echo "==> Installed bundled htop binaries into $JNI_TARGET_DIR"
-cat "$VERSIONS_FILE"

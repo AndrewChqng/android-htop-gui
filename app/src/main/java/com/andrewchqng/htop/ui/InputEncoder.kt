@@ -2,7 +2,6 @@ package com.andrewchqng.htop.ui
 
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import java.nio.charset.StandardCharsets
 
 object InputEncoder {
 
@@ -30,7 +29,7 @@ object InputEncoder {
 
         if (sgrMode) {
             val suffix = if (pressed || button >= 64) 'M' else 'm'
-            return "\u001B[<$cb;$c;$r$suffix".toByteArray(StandardCharsets.US_ASCII)
+            return "\u001B[<$cb;$c;$r$suffix".toByteArray(Charsets.US_ASCII)
         }
 
         if (c > 223 || r > 223) {
@@ -57,7 +56,7 @@ object InputEncoder {
                 return if (alt) byteArrayOf(0x1B, ctrlByte.toByte()) else byteArrayOf(ctrlByte.toByte())
             }
         }
-        val utf8 = text.toString().toByteArray(StandardCharsets.UTF_8)
+        val utf8 = text.toString().toByteArray(Charsets.UTF_8)
         return if (alt) byteArrayOf(0x1B) + utf8 else utf8
     }
 
@@ -130,7 +129,7 @@ object InputEncoder {
         }
 
         if (special != null) {
-            return special.toByteArray(StandardCharsets.US_ASCII)
+            return special.toByteArray(Charsets.US_ASCII)
         }
 
         if (ctrl) {
@@ -145,7 +144,7 @@ object InputEncoder {
             val cleanChar = unicodeChar and KeyCharacterMap.COMBINING_ACCENT_MASK
             if (cleanChar > 0) {
                 val str = String(Character.toChars(cleanChar))
-                val utf8 = str.toByteArray(StandardCharsets.UTF_8)
+                val utf8 = str.toByteArray(Charsets.UTF_8)
                 return if (alt) byteArrayOf(0x1B) + utf8 else utf8
             }
         }

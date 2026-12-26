@@ -152,7 +152,7 @@ class ExitBannerView(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 dp(32),
             ).apply {
-                marginEnd = dp(6)
+                UiTheme.setMarginEnd(this, dp(6))
             }
             if (!helpText.isNullOrEmpty()) {
                 UiTheme.attachHelpLabel(this, helpText)

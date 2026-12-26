@@ -2,8 +2,10 @@ package com.andrewchqng.htop.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -69,9 +71,8 @@ class ExtraKeysBar @JvmOverloads constructor(
     private lateinit var modeButton: TextView
     private lateinit var backendButton: TextView
     private var fontButton: TextView? = null
-    private var navPopupButton: TextView? = null
     private var fnPopupButton: TextView? = null
-    private var moreButton: TextView? = null
+    private var overflowButton: TextView? = null
     private var overscanButton: TextView? = null
     private var orientationButton: ImageButton? = null
     private var focusHintView: TextView? = null
@@ -80,7 +81,17 @@ class ExtraKeysBar @JvmOverloads constructor(
     private var horizontalScrollView: HorizontalScrollView? = null
     private val activeRepeaters = mutableListOf<Pair<View, Runnable>>()
     private val popupRepeaters = mutableListOf<Pair<View, Runnable>>()
+    private val flowEntries = mutableListOf<FlowEntry>()
+    private var overflowEntries: List<FlowEntry> = emptyList()
+    private var lastOverflowWidth = -1
     private var activePopupWindow: PopupWindow? = null
+
+    private data class FlowEntry(
+        val view: View,
+        val spec: KeySpec?,
+        val isOrientationToggle: Boolean = false,
+        val isOverscanToggle: Boolean = false,
+    )
 
     private val container: LinearLayout = LinearLayout(context)
 
@@ -94,12 +105,91 @@ class ExtraKeysBar @JvmOverloads constructor(
             return
         }
         verticalSidebar = vertical
+        rebuildAndRestoreState()
+    }
+
+    private fun useDynamicOverflow(): Boolean = !verticalSidebar && !showTvMenuHint
+
+    private fun rebuildAndRestoreState() {
         rebuildLayout()
         setBackend(currentBackend)
         setMonitorMode(currentMode, bundledAvailable)
         setOverscanPreset(currentOverscan)
         updateCtrlStyle()
         updateBarFocusState()
+        if (useDynamicOverflow() && width > 0) {
+            post { applyDynamicOverflow(width, force = true) }
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (useDynamicOverflow() && w > 0 && w != oldw) {
+            post {
+                if (isAttachedToWindowCompat()) {
+                    applyDynamicOverflow(w)
+                }
+            }
+        }
+    }
+
+    private fun isAttachedToWindowCompat(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) isAttachedToWindow else windowToken != null
+
+    private fun applyDynamicOverflow(barWidthPx: Int, force: Boolean = false) {
+        if (!useDynamicOverflow() || barWidthPx <= 0) {
+            return
+        }
+        if (!force && barWidthPx == lastOverflowWidth) {
+            return
+        }
+        val moreBtn = overflowButton ?: return
+        lastOverflowWidth = barWidthPx
+
+        val availW = (barWidthPx - paddingLeft - paddingRight - container.paddingLeft - container.paddingRight)
+            .coerceAtLeast(0)
+
+        fun measureOuterWidth(view: View): Int {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            val lp = view.layoutParams as? MarginLayoutParams
+            return view.measuredWidth + (lp?.leftMargin ?: 0) + (lp?.rightMargin ?: 0)
+        }
+
+        val fixedW = measureOuterWidth(backendButton) + measureOuterWidth(modeButton)
+        val moreW = measureOuterWidth(moreBtn)
+        val itemWidths = IntArray(flowEntries.size) { i -> measureOuterWidth(flowEntries[i].view) }
+        val totalFlowW = itemWidths.sum()
+
+        if (fixedW + totalFlowW <= availW) {
+            for (entry in flowEntries) {
+                entry.view.visibility = View.VISIBLE
+            }
+            overflowEntries = emptyList()
+            moreBtn.visibility = View.GONE
+            return
+        }
+
+        val budget = (availW - fixedW - moreW).coerceAtLeast(0)
+        var used = 0
+        val hidden = mutableListOf<FlowEntry>()
+        var overflowStarted = false
+        for (i in flowEntries.indices) {
+            val entry = flowEntries[i]
+            val itemW = itemWidths[i]
+            if (!overflowStarted && used + itemW <= budget) {
+                entry.view.visibility = View.VISIBLE
+                used += itemW
+            } else {
+                overflowStarted = true
+                entry.view.visibility = View.GONE
+                hidden.add(entry)
+            }
+        }
+        overflowEntries = hidden
+        moreBtn.visibility = if (hidden.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun cancelActiveRepeaters() {
@@ -138,11 +228,13 @@ class ExtraKeysBar @JvmOverloads constructor(
         dismissPopups()
         activeRepeaters.clear()
         popupRepeaters.clear()
+        flowEntries.clear()
+        overflowEntries = emptyList()
+        lastOverflowWidth = -1
         pendingRow = null
         fontButton = null
-        navPopupButton = null
         fnPopupButton = null
-        moreButton = null
+        overflowButton = null
         overscanButton = null
         orientationButton = null
         focusHintView = null
@@ -226,8 +318,37 @@ class ExtraKeysBar @JvmOverloads constructor(
                 scroll,
                 LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
+            if (useDynamicOverflow()) {
+                overflowButton = TextView(context).apply {
+                    text = "..."
+                    setTextColor(UiTheme.TEXT_PRIMARY)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.MONOSPACE
+                    gravity = Gravity.CENTER
+                    minWidth = dp(40)
+                    setPadding(dp(9), dp(4), dp(9), dp(4))
+                    isFocusable = true
+                    isFocusableInTouchMode = false
+                    background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
+                    setOnFocusChangeListener { _, _ -> post { updateBarFocusState() } }
+                    setOnClickListener { showOverflowPopup() }
+                    visibility = View.GONE
+                    UiTheme.attachHelpLabel(this, context.getString(R.string.help_key_more_menu))
+                }.also { moreBtn ->
+                    addView(
+                        moreBtn,
+                        LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply {
+                            leftMargin = dp(2)
+                            rightMargin = dp(4)
+                        },
+                    )
+                }
+            }
         }
         buildButtons()
+        if (useDynamicOverflow() && width > 0) {
+            post { applyDynamicOverflow(width, force = true) }
+        }
     }
 
     fun focusFirstButton() {
@@ -239,11 +360,11 @@ class ExtraKeysBar @JvmOverloads constructor(
     fun focusOrientationButton() {
         verticalScrollView?.post {
             verticalScrollView?.fullScroll(View.FOCUS_DOWN)
-            (orientationButton ?: moreButton)?.requestFocus()
+            (orientationButton?.takeIf { it.visibility == View.VISIBLE } ?: overflowButton)?.requestFocus()
         }
         horizontalScrollView?.post {
             horizontalScrollView?.fullScroll(View.FOCUS_RIGHT)
-            (orientationButton ?: moreButton)?.requestFocus()
+            (orientationButton?.takeIf { it.visibility == View.VISIBLE } ?: overflowButton)?.requestFocus()
         }
     }
 
@@ -310,72 +431,58 @@ class ExtraKeysBar @JvmOverloads constructor(
         backendButton = addActionButton(ExecutionBackend.ROOT.badge) { showBackendMenu() }
         modeButton = addActionButton(MonitorMode.HTOP.badge) { showMonitorModeMenu() }
 
-        if (!verticalSidebar && !showTvMenuHint) {
-            buildCompactHorizontalButtons()
-            updateCtrlStyle()
-            return
-        }
-
         val specs = buildKeySpecs()
         for (spec in specs) {
-            when (spec) {
+            val btn = when (spec) {
                 is KeySpec.Action -> {
-                    val btn = addActionButton(spec.label, fullWidth = spec.fullWidth, onClick = spec.onClick)
-                    UiTheme.attachHelpLabel(btn, context.getString(spec.helpTextRes))
-                    spec.assign?.invoke(btn)
+                    addActionButton(spec.label, fullWidth = spec.fullWidth, onClick = spec.onClick).also {
+                        UiTheme.attachHelpLabel(it, context.getString(spec.helpTextRes))
+                        spec.assign?.invoke(it)
+                    }
                 }
                 is KeySpec.Bytes -> {
-                    val btn = addBytesButton(spec.label, spec.bytes)
-                    UiTheme.attachHelpLabel(btn, context.getString(spec.helpTextRes))
+                    addBytesButton(spec.label, spec.bytes).also {
+                        UiTheme.attachHelpLabel(it, context.getString(spec.helpTextRes))
+                    }
                 }
                 is KeySpec.Key -> {
-                    val btn = if (spec.repeatable) {
+                    val created = if (spec.repeatable) {
                         addRepeatableKeyButton(spec.label, spec.keyCode)
                     } else {
                         addKeyCodeButton(spec.label, spec.keyCode)
                     }
-                    UiTheme.attachHelpLabel(
-                        btn,
-                        context.getString(spec.helpTextRes),
-                        allowLongPress = !spec.repeatable,
-                    )
+                    created.also {
+                        UiTheme.attachHelpLabel(
+                            it,
+                            context.getString(spec.helpTextRes),
+                            allowLongPress = !spec.repeatable,
+                        )
+                    }
                 }
+            }
+            if (useDynamicOverflow()) {
+                flowEntries += FlowEntry(btn, spec)
             }
         }
         updateCtrlStyle()
 
         if (showOverscan) {
-            overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }
-            orientationButton = addOrientationButton()
+            overscanButton = addActionButton(currentOverscan.badge) { showOverscanMenu() }.also {
+                if (useDynamicOverflow()) {
+                    flowEntries += FlowEntry(it, spec = null, isOverscanToggle = true)
+                }
+            }
+            orientationButton = addOrientationButton().also {
+                if (useDynamicOverflow()) {
+                    flowEntries += FlowEntry(it, spec = null, isOrientationToggle = true)
+                }
+            }
         } else {
-            orientationButton = addOrientationButton(fullWidth = verticalSidebar)
-        }
-    }
-
-    private fun buildCompactHorizontalButtons() {
-        val kbBtn = addActionButton("KB") { onToggleKeyboard?.invoke() }
-        UiTheme.attachHelpLabel(kbBtn, context.getString(R.string.help_key_kb))
-
-        val escBtn = addBytesButton("ESC", byteArrayOf(0x1B))
-        UiTheme.attachHelpLabel(escBtn, context.getString(R.string.help_key_esc))
-
-        ctrlButton = addActionButton("CTRL") {
-            ctrlSticky = !ctrlSticky
-            updateCtrlStyle()
-        }
-        UiTheme.attachHelpLabel(ctrlButton, context.getString(R.string.help_key_ctrl))
-
-        navPopupButton = addActionButton("↑↓") { showNavPopup() }.also {
-            UiTheme.attachHelpLabel(it, context.getString(R.string.help_key_nav_menu))
-        }
-
-        fnPopupButton = addActionButton("Fn") { showFnPopup() }.also {
-            UiTheme.attachHelpLabel(it, context.getString(R.string.help_key_fn_menu))
-        }
-
-        moreButton = addActionButton("⋯") { showMoreMenu() }.also {
-            UiTheme.attachHelpLabel(it, context.getString(R.string.help_key_more_menu))
-            fontButton = it
+            orientationButton = addOrientationButton(fullWidth = verticalSidebar).also {
+                if (useDynamicOverflow()) {
+                    flowEntries += FlowEntry(it, spec = null, isOrientationToggle = true)
+                }
+            }
         }
     }
 
@@ -415,20 +522,31 @@ class ExtraKeysBar @JvmOverloads constructor(
         add(KeySpec.Key("PGDN", R.string.help_key_pgdn, KeyEvent.KEYCODE_PAGE_DOWN))
         add(KeySpec.Key("HOME", R.string.help_key_home, KeyEvent.KEYCODE_MOVE_HOME))
         add(KeySpec.Key("END", R.string.help_key_end, KeyEvent.KEYCODE_MOVE_END))
-        val fKeyHelpRes = intArrayOf(
-            R.string.help_key_f1,
-            R.string.help_key_f2,
-            R.string.help_key_f3,
-            R.string.help_key_f4,
-            R.string.help_key_f5,
-            R.string.help_key_f6,
-            R.string.help_key_f7,
-            R.string.help_key_f8,
-            R.string.help_key_f9,
-            R.string.help_key_f10,
-        )
-        for (i in fKeyHelpRes.indices) {
-            add(KeySpec.Key("F${i + 1}", fKeyHelpRes[i], KeyEvent.KEYCODE_F1 + i))
+        if (useDynamicOverflow()) {
+            add(
+                KeySpec.Action(
+                    label = "Fn",
+                    helpTextRes = R.string.help_key_fn_menu,
+                    assign = { fnPopupButton = it },
+                    onClick = { showFnPopup(fnPopupButton ?: overflowButton) },
+                ),
+            )
+        } else {
+            val fKeyHelpRes = intArrayOf(
+                R.string.help_key_f1,
+                R.string.help_key_f2,
+                R.string.help_key_f3,
+                R.string.help_key_f4,
+                R.string.help_key_f5,
+                R.string.help_key_f6,
+                R.string.help_key_f7,
+                R.string.help_key_f8,
+                R.string.help_key_f9,
+                R.string.help_key_f10,
+            )
+            for (i in fKeyHelpRes.indices) {
+                add(KeySpec.Key("F${i + 1}", fKeyHelpRes[i], KeyEvent.KEYCODE_F1 + i))
+            }
         }
         if (verticalSidebar) {
             add(KeySpec.Action("A-", R.string.help_key_zoom_out) { onZoomDelta?.invoke(-1f) })
@@ -459,6 +577,9 @@ class ExtraKeysBar @JvmOverloads constructor(
             MonitorMode.BUNDLED_HTOP -> applyBadgeStyle(modeButton, UiTheme.GREEN_FILL, UiTheme.GREEN_STROKE, UiTheme.GREEN_TEXT)
             MonitorMode.TOP -> applyBadgeStyle(modeButton, UiTheme.PURPLE_FILL, UiTheme.PURPLE_STROKE, UiTheme.PURPLE_TEXT)
         }
+        if (useDynamicOverflow() && width > 0) {
+            post { applyDynamicOverflow(width, force = true) }
+        }
     }
 
     fun setBackend(backend: ExecutionBackend) {
@@ -471,6 +592,9 @@ class ExtraKeysBar @JvmOverloads constructor(
         UiTheme.attachHelpLabel(backendButton, helpDesc)
         val (fill, stroke, text) = BackendFlavor.badgeColors(backend)
         applyBadgeStyle(backendButton, fill, stroke, text)
+        if (useDynamicOverflow() && width > 0) {
+            post { applyDynamicOverflow(width, force = true) }
+        }
     }
 
     fun setOverscanPreset(preset: TvOverscanPreset) {
@@ -534,21 +658,35 @@ class ExtraKeysBar @JvmOverloads constructor(
         currentFontId = fontId
     }
 
+    private var fontLoadSeq = 0
+
     private fun showFontMenu() {
-        val anchor = fontButton ?: moreButton ?: return
+        val anchor = fontButton?.takeIf { it.visibility == View.VISIBLE } ?: overflowButton ?: return
         val defaultLabel = context.getString(R.string.font_default_monospace)
         val monoSuffix = context.getString(R.string.font_mono_badge)
-        val options = TerminalFont.loadOptions(defaultLabel).map { option ->
-            val label = if (option.isMonospace && option.id != TerminalFont.DEFAULT_FONT_ID) {
-                "${option.displayName} ($monoSuffix)"
-            } else {
-                option.displayName
+        val seq = ++fontLoadSeq
+        TerminalFont.loadOptionsAsync(defaultLabel) { loaded ->
+            post {
+                if (seq != fontLoadSeq || !isAttachedToWindowCompat()) {
+                    return@post
+                }
+                val liveAnchor = fontButton?.takeIf { it.visibility == View.VISIBLE } ?: overflowButton ?: return@post
+                if (liveAnchor.windowToken == null) {
+                    return@post
+                }
+                val options = loaded.map { option ->
+                    val label = if (option.isMonospace && option.id != TerminalFont.DEFAULT_FONT_ID) {
+                        "${option.displayName} ($monoSuffix)"
+                    } else {
+                        option.displayName
+                    }
+                    option.id to label
+                }
+                showOptionMenu(liveAnchor, options, currentFontId) { selected ->
+                    currentFontId = selected
+                    onSelectFont?.invoke(selected)
+                }
             }
-            option.id to label
-        }
-        showOptionMenu(anchor, options, currentFontId) { selected ->
-            currentFontId = selected
-            onSelectFont?.invoke(selected)
         }
     }
 
@@ -580,7 +718,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         isFocusableInTouchMode = false
         background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
         layoutParams = LayoutParams(minW, heightPx).apply {
-            marginEnd = dp(4)
+            UiTheme.setMarginEnd(this, dp(4))
         }
     }
 
@@ -592,137 +730,141 @@ class ExtraKeysBar @JvmOverloads constructor(
         }
     }
 
-    private fun showNavPopup() {
-        val anchor = navPopupButton ?: return
+    private fun showFnPopup(anchor: View?) {
+        val target = anchor ?: return
         val card = makePopupCard()
-
-        val rowArrows = makePopupRow()
-        val arrows = listOf(
-            "←" to KeyEvent.KEYCODE_DPAD_LEFT,
-            "↓" to KeyEvent.KEYCODE_DPAD_DOWN,
-            "↑" to KeyEvent.KEYCODE_DPAD_UP,
-            "→" to KeyEvent.KEYCODE_DPAD_RIGHT,
-        )
-        for ((idx, pair) in arrows.withIndex()) {
-            val (label, keyCode) = pair
-            val btn = attachRepeatableBehavior(
-                makePopupKey(label, minW = dp(52), btn = RepeatableKeyButton(context)) as RepeatableKeyButton,
-                keyCode,
-                popupRepeaters,
-            )
-            if (idx == arrows.lastIndex) {
-                (btn.layoutParams as LayoutParams).marginEnd = 0
-            }
-            rowArrows.addView(btn)
-        }
-        card.addView(rowArrows)
-
-        val rowNav = makePopupRow()
-        val navKeys = listOf(
-            "PGUP" to KeyEvent.KEYCODE_PAGE_UP,
-            "PGDN" to KeyEvent.KEYCODE_PAGE_DOWN,
-            "HOME" to KeyEvent.KEYCODE_MOVE_HOME,
-            "END" to KeyEvent.KEYCODE_MOVE_END,
-        )
-        for ((idx, pair) in navKeys.withIndex()) {
-            val (label, keyCode) = pair
-            val btn = makePopupKey(label, minW = dp(52))
-            btn.setOnClickListener { onSpecialKeyCode?.invoke(keyCode) }
-            if (idx == navKeys.lastIndex) {
-                (btn.layoutParams as LayoutParams).marginEnd = 0
-            }
-            rowNav.addView(btn)
-        }
-        card.addView(rowNav)
-
-        val rowExtras = makePopupRow(bottomMarginDp = 0)
-        val extraBytes = listOf(
-            "TAB" to byteArrayOf('\t'.code.toByte()),
-            "SPC" to " ".toByteArray(),
-            "/" to "/".toByteArray(),
-            "\\" to "\\".toByteArray(),
-        )
-        for ((idx, pair) in extraBytes.withIndex()) {
-            val (label, bytes) = pair
-            val btn = makePopupKey(label, minW = dp(52))
-            btn.setOnClickListener { sendBytesWithCtrl(bytes) }
-            if (idx == extraBytes.lastIndex) {
-                (btn.layoutParams as LayoutParams).marginEnd = 0
-            }
-            rowExtras.addView(btn)
-        }
-        card.addView(rowExtras)
-
-        showFloatingPopup(anchor, card)
-    }
-
-    private fun showFnPopup() {
-        val anchor = fnPopupButton ?: return
-        val card = makePopupCard()
-        val labels = listOf(
-            "F1\nHelp", "F2\nSetup", "F3\nSrch", "F4\nFltr", "F5\nTree",
-            "F6\nSort", "F7\nNic-", "F8\nNic+", "F9\nKill", "F10\nQuit",
-        )
         for (rowIdx in 0..1) {
             val row = makePopupRow(bottomMarginDp = if (rowIdx == 0) 4 else 0)
             for (colIdx in 0..4) {
                 val i = rowIdx * 5 + colIdx
-                val btn = makePopupKey(labels[i], minW = dp(52), heightPx = dp(44))
+                val btn = makePopupKey("F${i + 1}\n${F_KEY_SHORT_HINTS[i]}", minW = dp(56), heightPx = dp(44))
                 btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 btn.setOnClickListener {
-                    activePopupWindow?.dismiss()
+                    dismissPopups()
                     onSpecialKeyCode?.invoke(KeyEvent.KEYCODE_F1 + i)
                 }
                 if (colIdx == 4) {
-                    (btn.layoutParams as LayoutParams).marginEnd = 0
+                    UiTheme.setMarginEnd(btn.layoutParams as LayoutParams, 0)
                 }
                 row.addView(btn)
             }
             card.addView(row)
         }
-        showFloatingPopup(anchor, card)
+        showFloatingPopup(target, card)
     }
 
-    private fun showMoreMenu() {
-        val anchor = moreButton ?: return
-        dismissPopups()
-        val popup = PopupMenu(context, anchor)
-        activePopup = popup
-        popup.setOnDismissListener {
-            if (activePopup === popup) {
-                activePopup = null
+    private fun showOverflowPopup() {
+        val anchor = overflowButton ?: return
+        val items = overflowEntries
+        if (items.isEmpty()) {
+            return
+        }
+        val card = makePopupCard()
+        val maxCardWidth = (resources.displayMetrics.widthPixels - dp(24)).coerceAtLeast(dp(200))
+        val innerMaxWidth = (maxCardWidth - dp(12)).coerceAtLeast(dp(180))
+
+        var currentRow: LinearLayout? = null
+        var currentRowWidth = 0
+        val gap = dp(4)
+
+        fun addToRow(btn: View, btnWidth: Int, btnHeight: Int = dp(38)) {
+            val lp = LayoutParams(btnWidth, btnHeight).apply {
+                UiTheme.setMarginEnd(this, gap)
+            }
+            btn.layoutParams = lp
+            val prevRow = currentRow
+            if (prevRow == null || currentRowWidth + btnWidth > innerMaxWidth) {
+                if (prevRow != null && prevRow.childCount > 0) {
+                    (prevRow.getChildAt(prevRow.childCount - 1).layoutParams as? LayoutParams)?.let {
+                        UiTheme.setMarginEnd(it, 0)
+                    }
+                }
+                val nextRow = makePopupRow(bottomMarginDp = 4)
+                card.addView(nextRow)
+                currentRow = nextRow
+                currentRowWidth = 0
+            }
+            currentRow?.addView(btn)
+            currentRowWidth += btnWidth + gap
+        }
+
+        for (entry in items) {
+            when {
+                entry.isOverscanToggle -> {
+                    val btn = makePopupKey(currentOverscan.badge, minW = dp(52))
+                    btn.setOnClickListener {
+                        dismissPopups()
+                        anchor.post { showOverscanMenu() }
+                    }
+                    addToRow(btn, dp(52))
+                }
+                entry.isOrientationToggle -> {
+                    val btn = ImageButton(context).apply {
+                        setImageResource(R.drawable.ic_bar_to_vertical)
+                        scaleType = ImageView.ScaleType.CENTER
+                        contentDescription = context.getString(R.string.cd_switch_bar_vertical)
+                        background = UiTheme.createPillDrawable(context, UiTheme.SURFACE, UiTheme.BORDER)
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
+                        isFocusable = true
+                        isFocusableInTouchMode = false
+                        setOnClickListener {
+                            dismissPopups()
+                            onToggleBarOrientation?.invoke()
+                        }
+                    }
+                    addToRow(btn, dp(52))
+                }
+                entry.spec is KeySpec.Key -> {
+                    val spec = entry.spec
+                    val isFKey = spec.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F10
+                    val fHint = if (isFKey) F_KEY_SHORT_HINTS[spec.keyCode - KeyEvent.KEYCODE_F1] else null
+                    val label = if (fHint != null) "${spec.label}\n$fHint" else spec.label
+                    val btnW = if (fHint != null) dp(56) else dp(52)
+                    val btnH = if (fHint != null) dp(44) else dp(38)
+                    val baseBtn = if (spec.repeatable) RepeatableKeyButton(context) else TextView(context)
+                    val btn = makePopupKey(label, minW = btnW, heightPx = btnH, btn = baseBtn)
+                    if (fHint != null) {
+                        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    }
+                    if (spec.repeatable) {
+                        attachRepeatableBehavior(btn as RepeatableKeyButton, spec.keyCode, popupRepeaters)
+                    } else {
+                        btn.setOnClickListener {
+                            if (isFKey) {
+                                dismissPopups()
+                            }
+                            onSpecialKeyCode?.invoke(spec.keyCode)
+                        }
+                    }
+                    addToRow(btn, btnW, btnH)
+                }
+                entry.spec is KeySpec.Bytes -> {
+                    val spec = entry.spec
+                    val btn = makePopupKey(spec.label, minW = dp(52))
+                    btn.setOnClickListener { sendBytesWithCtrl(spec.bytes) }
+                    addToRow(btn, dp(52))
+                }
+                entry.spec is KeySpec.Action -> {
+                    val spec = entry.spec
+                    val btn = makePopupKey(spec.label, minW = dp(52))
+                    btn.setOnClickListener {
+                        dismissPopups()
+                        when (spec.label) {
+                            "Aa" -> anchor.post { showFontMenu() }
+                            "Fn" -> anchor.post { showFnPopup(anchor) }
+                            else -> spec.onClick()
+                        }
+                    }
+                    addToRow(btn, dp(52))
+                }
             }
         }
-        val items = buildList {
-            add(MORE_ZOOM_IN to context.getString(R.string.menu_zoom_in))
-            add(MORE_ZOOM_OUT to context.getString(R.string.menu_zoom_out))
-            add(MORE_FONT to context.getString(R.string.menu_font))
-            add(MORE_COPY to context.getString(R.string.menu_copy_screen))
-            add(MORE_RESTART to context.getString(R.string.menu_restart))
-            add(MORE_GUIDE to context.getString(R.string.menu_guide))
-            if (showOverscan) {
-                add(MORE_OVERSCAN to context.getString(R.string.menu_overscan))
-            }
-            add(MORE_VERTICAL_BAR to context.getString(R.string.cd_switch_bar_vertical))
+        (currentRow?.getChildAt(currentRow.childCount - 1)?.layoutParams as? LayoutParams)?.let {
+            UiTheme.setMarginEnd(it, 0)
         }
-        items.forEachIndexed { index, (id, label) ->
-            popup.menu.add(0, id, index, label)
-        }
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                MORE_ZOOM_IN -> onZoomDelta?.invoke(+1f)
-                MORE_ZOOM_OUT -> onZoomDelta?.invoke(-1f)
-                MORE_FONT -> anchor.post { showFontMenu() }
-                MORE_COPY -> onCopyRequested?.invoke()
-                MORE_RESTART -> onRestartRequested?.invoke()
-                MORE_GUIDE -> onHelpRequested?.invoke()
-                MORE_OVERSCAN -> anchor.post { showOverscanMenu() }
-                MORE_VERTICAL_BAR -> onToggleBarOrientation?.invoke()
-                else -> return@setOnMenuItemClickListener false
-            }
-            true
-        }
-        popup.show()
+        (currentRow?.layoutParams as? LayoutParams)?.bottomMargin = 0
+
+        showFloatingPopup(anchor, card)
     }
 
     private fun showFloatingPopup(anchor: View, content: View) {
@@ -736,7 +878,9 @@ class ExtraKeysBar @JvmOverloads constructor(
         val popup = PopupWindow(content, popupW, popupH, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
-            elevation = dp(8).toFloat()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                elevation = dp(8).toFloat()
+            }
             setOnDismissListener {
                 cancelActiveRepeaters()
                 popupRepeaters.clear()
@@ -746,19 +890,23 @@ class ExtraKeysBar @JvmOverloads constructor(
             }
         }
         activePopupWindow = popup
-        val xOff = (anchor.width - popupW) / 2
-        val yOff = -(anchor.height + popupH + dp(8))
         val loc = IntArray(2)
         anchor.getLocationOnScreen(loc)
-        val screenW = resources.displayMetrics.widthPixels
-        val margin = dp(6)
-        val desiredX = loc[0] + xOff
-        val clampedXOff = xOff + when {
-            desiredX < margin -> margin - desiredX
-            desiredX + popupW > screenW - margin -> (screenW - margin) - (desiredX + popupW)
-            else -> 0
+        val visibleFrame = Rect()
+        anchor.getWindowVisibleDisplayFrame(visibleFrame)
+        if (visibleFrame.isEmpty) {
+            visibleFrame.set(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
         }
-        popup.showAsDropDown(anchor, clampedXOff, yOff)
+        val margin = dp(6)
+        val desiredX = loc[0] + (anchor.width - popupW) / 2
+        val desiredY = loc[1] - popupH - dp(8)
+        val minX = visibleFrame.left + margin
+        val maxX = (visibleFrame.right - margin - popupW).coerceAtLeast(minX)
+        val minY = visibleFrame.top + margin
+        val maxY = (visibleFrame.bottom - margin - popupH).coerceAtLeast(minY)
+        val clampedX = desiredX.coerceIn(minX, maxX)
+        val clampedY = desiredY.coerceIn(minY, maxY)
+        popup.showAtLocation(anchor, Gravity.NO_GRAVITY, clampedX, clampedY)
     }
 
     private fun showOverscanMenu() {
@@ -863,7 +1011,7 @@ class ExtraKeysBar @JvmOverloads constructor(
             val isFirstCol = rowLayout.isEmpty()
             view.tag = if (isFirstCol) COL_LEFT else COL_RIGHT
             val cellLp = LayoutParams(0, dp(28), 1f).apply {
-                marginEnd = if (isFirstCol) dp(3) else 0
+                UiTheme.setMarginEnd(this, if (isFirstCol) dp(3) else 0)
             }
             rowLayout.addView(view, cellLp)
             if (!isFirstCol) {
@@ -874,7 +1022,7 @@ class ExtraKeysBar @JvmOverloads constructor(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 dp(32),
             ).apply {
-                marginEnd = dp(4)
+                UiTheme.setMarginEnd(this, dp(4))
             }
             container.addView(view, lp)
         }
@@ -1010,13 +1158,9 @@ class ExtraKeysBar @JvmOverloads constructor(
     companion object {
         private const val COL_LEFT = "col_left"
         private const val COL_RIGHT = "col_right"
-        private const val MORE_ZOOM_IN = 1
-        private const val MORE_ZOOM_OUT = 2
-        private const val MORE_FONT = 3
-        private const val MORE_COPY = 4
-        private const val MORE_RESTART = 5
-        private const val MORE_GUIDE = 6
-        private const val MORE_OVERSCAN = 7
-        private const val MORE_VERTICAL_BAR = 8
+        private val F_KEY_SHORT_HINTS = arrayOf(
+            "Help", "Setup", "Srch", "Fltr", "Tree",
+            "Sort", "Nic-", "Nic+", "Kill", "Quit",
+        )
     }
 }

@@ -1,7 +1,5 @@
 package com.andrewchqng.htop.terminal
 
-import java.nio.charset.StandardCharsets
-
 class TerminalEmulator(
     initialCols: Int = 80,
     initialRows: Int = 24,
@@ -801,7 +799,7 @@ class TerminalEmulator(
     }
 
     private fun sendResponse(text: String) {
-        onResponse?.invoke(text.toByteArray(StandardCharsets.US_ASCII))
+        onResponse?.invoke(text.toByteArray(Charsets.US_ASCII))
     }
 
     private fun mapDecGraphics(ch: Int): Int = when (ch) {

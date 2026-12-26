@@ -598,8 +598,11 @@ class TerminalView @JvmOverloads constructor(
     private fun cellRowForY(y: Float): Int =
         ((y - originY) / cellHeight).toInt().coerceIn(0, terminalRows - 1) + 1
 
+    private fun hasSource(event: MotionEvent, source: Int): Boolean =
+        (event.source and source) == source
+
     private fun isHardwareMouse(event: MotionEvent): Boolean =
-        event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+        hasSource(event, InputDevice.SOURCE_MOUSE) ||
             (event.pointerCount > 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE)
 
     private fun mouseModifiers(event: MotionEvent): Int {
@@ -859,7 +862,7 @@ class TerminalView @JvmOverloads constructor(
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (!isHardwareMouse(event) && !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
+        if (!isHardwareMouse(event) && !hasSource(event, InputDevice.SOURCE_CLASS_POINTER)) {
             return super.onGenericMotionEvent(event)
         }
         val col = cellColForX(event.x)

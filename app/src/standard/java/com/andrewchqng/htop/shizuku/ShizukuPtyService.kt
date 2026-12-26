@@ -153,7 +153,7 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         stopRequested = false
         val binder = callback.asBinder()
         val deathRecipient = IBinder.DeathRecipient {
-            stopSession()
+            stopSessionAndWaitForKill()
             exitProcess(0)
         }
         runCatching { binder.linkToDeath(deathRecipient, 0) }
@@ -215,7 +215,14 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
                 Thread.currentThread().interrupt()
             }
             handle.terminate(signalChild = false)
-            if (!stopRequested && activeSession === handle) {
+            val shouldReport = synchronized(this@ShizukuPtyService) {
+                val isActive = activeSession === handle
+                if (isActive) {
+                    activeSession = null
+                }
+                !stopRequested && isActive
+            }
+            if (shouldReport) {
                 try {
                     callback.onExit(status)
                 } catch (_: RemoteException) {
@@ -244,14 +251,20 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
     }
 
     override fun setPaused(paused: Boolean) {
-        val pid = activeSession?.pid ?: -1
-        if (pid > 0) {
-            PtyNative.sendSignal(pid, if (paused) PtyNative.SIGSTOP else PtyNative.SIGCONT)
+        val handle = activeSession ?: return
+        if (handle.pid <= 0 || handle.closed.get() || handle.exited.get()) {
+            return
         }
+        PtyNative.sendSignal(handle.pid, if (paused) PtyNative.SIGSTOP else PtyNative.SIGCONT)
     }
 
     @Synchronized
     override fun stopSession() {
+        stopSessionInternal()
+    }
+
+    @Synchronized
+    private fun stopSessionInternal(): SessionHandle? {
         stopRequested = true
         val binder = activeCallbackBinder
         val dr = activeDeathRecipient
@@ -260,35 +273,58 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         }
         activeCallbackBinder = null
         activeDeathRecipient = null
-        activeSession?.terminate(signalChild = true)
+        val handle = activeSession
         activeSession = null
+        handle?.terminate(signalChild = true)
+        return handle
+    }
+
+    private fun stopSessionAndWaitForKill() {
+        val handle = stopSessionInternal() ?: return
+        if (handle.pid <= 0 || handle.exited.get()) {
+            return
+        }
+        val deadline = System.currentTimeMillis() + 300L
+        while (!handle.exited.get() && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(20L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        }
+        if (!handle.exited.get()) {
+            PtyNative.sendSignal(handle.pid, PtyNative.SIGKILL)
+        }
     }
 
     override fun readProcessCommand(pid: Int): String? {
         if (pid <= 0) {
             return null
         }
-        return runCatching {
-            val cmdlineFile = File("/proc/$pid/cmdline")
-            if (cmdlineFile.canRead()) {
-                val buf = ByteArray(8192)
-                val n = FileInputStream(cmdlineFile).use { it.read(buf) }
-                if (n > 0) {
-                    val decoded = String(buf, 0, n, Charsets.UTF_8)
-                        .replace('\u0000', ' ')
-                        .trim()
-                    if (decoded.isNotEmpty()) {
-                        return@runCatching decoded
-                    }
-                }
+        val cmdline = runCatching {
+            val buf = ByteArray(8192)
+            val n = FileInputStream(File("/proc/$pid/cmdline")).use { it.read(buf) }
+            if (n > 0) {
+                String(buf, 0, n, Charsets.UTF_8)
+                    .replace('\u0000', ' ')
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+            } else {
+                null
             }
-            File("/proc/$pid/comm").takeIf { it.canRead() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+        if (cmdline != null) {
+            return cmdline
+        }
+        return runCatching {
+            File("/proc/$pid/comm").readText().trim().takeIf { it.isNotEmpty() }
         }.getOrNull()
     }
 
     @Synchronized
     override fun destroy() {
-        stopSession()
+        stopSessionAndWaitForKill()
         exitProcess(0)
     }
 

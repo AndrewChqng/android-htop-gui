@@ -58,16 +58,8 @@
     <string name="help_key_zoom_out">Decrease terminal font size</string>
     <string name="help_key_zoom_in">Increase terminal font size</string>
     <string name="help_key_font">Choose terminal font</string>
-    <string name="help_key_nav_menu">Arrow, navigation, and symbol keys</string>
     <string name="help_key_fn_menu">Function keys (F1–F10)</string>
-    <string name="help_key_more_menu">More actions (zoom, font, copy, restart, guide, layout)</string>
-    <string name="menu_zoom_in">Zoom in (A+)</string>
-    <string name="menu_zoom_out">Zoom out (A-)</string>
-    <string name="menu_font">Font (Aa)…</string>
-    <string name="menu_copy_screen">Copy screen</string>
-    <string name="menu_restart">Restart session</string>
-    <string name="menu_guide">Quick-start guide</string>
-    <string name="menu_overscan">TV overscan…</string>
+    <string name="help_key_more_menu">More keys and actions</string>
     <string name="font_default_monospace">Default monospace</string>
     <string name="font_mono_badge">mono</string>
     <string name="help_key_copy">Copy visible terminal screen</string>

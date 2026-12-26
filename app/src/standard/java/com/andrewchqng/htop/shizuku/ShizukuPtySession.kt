@@ -160,9 +160,23 @@ class ShizukuPtySession(
             return
         }
 
-        stdinWriteFd.set(inFd)
-        stdoutReadFd.set(outFd)
-        wakeFd.set(PtyNative.createWakeFd().takeIf { it >= 0 } ?: -1)
+        val wake = PtyNative.createWakeFd().takeIf { it >= 0 } ?: -1
+        var abortedAfterAttach = false
+        fdLock.write {
+            stdinWriteFd.set(inFd)
+            stdoutReadFd.set(outFd)
+            wakeFd.set(wake)
+            if (closed.get() || localFdsClosed.get()) {
+                abortedAfterAttach = true
+                closeAtomicFd(stdinWriteFd)
+                closeAtomicFd(stdoutReadFd)
+                closeAtomicFd(wakeFd)
+            }
+        }
+        if (abortedAfterAttach) {
+            runCatching { svc.stopSession() }
+            return
+        }
 
         if (paused) {
             runCatching { svc.setPaused(true) }
@@ -331,7 +345,9 @@ class ShizukuPtySession(
                 Thread(runnable, "htop-shizuku-ipc").apply { isDaemon = true }
             }
 
+        @Volatile
         private var activeSession: ShizukuPtySession? = null
+        @Volatile
         private var sharedService: IShizukuPtyService? = null
         private var bindingInProgress = false
         private var bindStartedMs = 0L

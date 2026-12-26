@@ -151,12 +151,16 @@ class HtopCommandBuilderTest {
             mode = MonitorMode.BUNDLED_HTOP,
             bundledHtopPath = "/data/app/pkg/lib/arm/libhtop_bundled.so",
         )
+        assertTrue(bundled.contains("command -v cmp >/dev/null 2>&1"))
         assertTrue(bundled.contains("cmp \"\$BUNDLED\" \"\$TMP_HTOP\" >/dev/null 2>&1"))
         assertFalse(bundled.contains("cmp -s"))
+        assertTrue(bundled.contains("wc -c < \"\$BUNDLED\""))
+        assertTrue(bundled.contains("cat \"\$BUNDLED\" > \"\$TMP_HTOP.new.\$\$\""))
         assertTrue(bundled.contains("[ -O \"\$TMP_DIR\" ]"))
+        assertTrue(bundled.contains("id -u 2>/dev/null || id 2>/dev/null"))
         assertTrue(bundled.contains("0|uid=0\\(*"))
-        assertTrue(bundled.contains("grep -q -- \"--interactive\""))
-        assertFalse(bundled.contains("grep -q -- \"-i\""))
+        assertTrue(bundled.contains("*--interactive*)"))
+        assertFalse(bundled.contains("grep -q"))
     }
 
     @Test

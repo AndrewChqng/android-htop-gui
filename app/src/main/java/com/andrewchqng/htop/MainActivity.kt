@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
     private var lastHeightPx = 0
     private var lastBackPressMs = 0L
     private var backCallback: Any? = null
+    private var backCallbackRegistered = false
     private var isTvDevice = false
     private var useVerticalBar = false
     private var tvOverscanPreset = TvOverscanPreset.COMPACT
@@ -79,15 +81,16 @@ class MainActivity : Activity() {
     private var lastInsetTop = 0
     private var lastInsetRight = 0
     private var lastInsetBottom = 0
-    private var lastNavInsetBottom = 0
+    private var lastImeInsetBottom = 0
     private var waitingForGuideDismiss = false
     private var autoFallbackRootRemaining = false
     private var autoFallbackModeRemaining = false
     private var sandboxNoticeDismissed = false
     private var tvBarToast: Toast? = null
     private var guideDialog: Dialog? = null
+    private var activityDestroyed = false
     private val pendingResizeWinch = Runnable {
-        if (!isDestroyed && !isFinishing && sessionController.isRunning() && lastRows > 0 && lastCols > 0) {
+        if (!activityDestroyed && !isFinishing && sessionController.isRunning() && lastRows > 0 && lastCols > 0) {
             // Flip ws_ypixel LSB so the kernel TTY driver emits a follow-up SIGWINCH even for root children.
             // Upstream htop's actionHelp() consumes the first KEY_RESIZE on "Press any key to return" without
             // resizing MainPanel, leaving the process list stuck at the previous height until another SIGWINCH.
@@ -99,11 +102,12 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = UiTheme.BG_DARK
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = UiTheme.BAR_BG
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -184,7 +188,7 @@ class MainActivity : Activity() {
             lastInsetTop = insets.top
             lastInsetRight = insets.right
             lastInsetBottom = insets.bottom
-            lastNavInsetBottom = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            lastImeInsetBottom = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             applyRootPadding()
             windowInsets
         }
@@ -203,7 +207,7 @@ class MainActivity : Activity() {
             onScreenUpdated = terminalView::notifyScreenUpdated,
             onExit = { generation, mode, backend, code ->
                 runOnUiThread {
-                    if (!isDestroyed && !isFinishing && sessionController.isCurrent(generation)) {
+                    if (!activityDestroyed && !isFinishing && sessionController.isCurrent(generation)) {
                         if (!tryAutoFallbackOnExit(mode, backend, code)) {
                             showExitBanner(sessionExitMessage(mode, backend, code))
                         }
@@ -214,12 +218,8 @@ class MainActivity : Activity() {
 
         wireCallbacks()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val cb = OnBackInvokedCallback { handleBackNavigation() }
-            backCallback = cb
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                cb,
-            )
+            backCallback = OnBackInvokedCallback { handleBackNavigation() }
+            syncBackCallbackState()
         }
         syncDefaultFocus()
         val shouldShowGuide = FirstUseGuidePolicy.shouldShow(
@@ -229,7 +229,7 @@ class MainActivity : Activity() {
         waitingForGuideDismiss = shouldShowGuide
         if (shouldShowGuide) {
             rootLayout.post {
-                if (!isDestroyed && !isFinishing) {
+                if (!activityDestroyed && !isFinishing) {
                     showFirstUseGuide()
                 }
             }
@@ -382,7 +382,7 @@ class MainActivity : Activity() {
                 Thread({
                     val full = resolveFullProcessCommand(pid, backendSnapshot) ?: line
                     runOnUiThread {
-                        if (!isDestroyed && !isFinishing) {
+                        if (!activityDestroyed && !isFinishing) {
                             copyTextToClipboard("htop line", full)
                         }
                     }
@@ -441,11 +441,19 @@ class MainActivity : Activity() {
             terminalView.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             if (imm != null) {
-                val imeVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    ViewCompat.getRootWindowInsets(rootLayout)
-                        ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-                } else {
-                    lastInsetBottom > lastNavInsetBottom
+                val imeVisible = when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                        ViewCompat.getRootWindowInsets(rootLayout)
+                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH -> {
+                        lastImeInsetBottom > 0
+                    }
+                    else -> {
+                        val visibleRect = Rect()
+                        rootLayout.getWindowVisibleDisplayFrame(visibleRect)
+                        (rootLayout.rootView.height - visibleRect.bottom) > dp(100)
+                    }
                 }
                 if (imeVisible) {
                     imm.hideSoftInputFromWindow(terminalView.windowToken, 0)
@@ -487,6 +495,7 @@ class MainActivity : Activity() {
 
         extraKeysBar.onBarFocusChanged = { focused ->
             barDivider.setBackgroundColor(if (focused) UiTheme.ACCENT_BLUE else UiTheme.BORDER)
+            syncBackCallbackState()
         }
 
         terminalView.onToggleToolbarFocus = {
@@ -618,10 +627,12 @@ class MainActivity : Activity() {
             .takeIf { it.exists() }
             ?.absolutePath
 
-    private fun copyTextToClipboard(label: String, text: String) {
+    private fun copyTextToClipboard(label: String, text: String, @androidx.annotation.StringRes toastRes: Int = R.string.toast_copied_line) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(this, R.string.toast_copied_line, Toast.LENGTH_SHORT).show()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun resolveFullProcessCommand(pid: Int, backend: ExecutionBackend): String? {
@@ -693,11 +704,7 @@ class MainActivity : Activity() {
         if (snapshot.isEmpty()) {
             return
         }
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("htop", snapshot))
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(this, R.string.toast_copied_snapshot, Toast.LENGTH_SHORT).show()
-        }
+        copyTextToClipboard("htop", snapshot, R.string.toast_copied_snapshot)
     }
 
     private fun selectOverscanPreset(preset: TvOverscanPreset) {
@@ -758,6 +765,7 @@ class MainActivity : Activity() {
         if (!exitBanner.isVisible) {
             syncDefaultFocus()
         }
+        syncBackCallbackState()
     }
 
     private fun appendTerminalNotice(text: String) {
@@ -773,6 +781,26 @@ class MainActivity : Activity() {
         }
         sandboxNoticeBar.isVisible = false
         exitBanner.show(status, monitorMode, requestTvFocus = isTvDevice)
+        syncBackCallbackState()
+    }
+
+    private fun syncBackCallbackState() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+        val cb = backCallback as? OnBackInvokedCallback ?: return
+        val shouldIntercept = extraKeysBar.hasFocus() ||
+            (sessionController.isRunning() && !exitBanner.isVisible)
+        if (shouldIntercept && !backCallbackRegistered) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+            backCallbackRegistered = true
+        } else if (!shouldIntercept && backCallbackRegistered) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            backCallbackRegistered = false
+        }
     }
 
     private fun tryAutoFallbackOnExit(
@@ -818,7 +846,7 @@ class MainActivity : Activity() {
         bar.addView(
             msg,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(6)
+                UiTheme.setMarginEnd(this, dp(6))
             },
         )
         val shizukuBackend = BackendFlavor.shizukuBackendOrNull()
@@ -836,7 +864,7 @@ class MainActivity : Activity() {
             bar.addView(
                 shzBtn,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(6)
+                    UiTheme.setMarginEnd(this, dp(6))
                 },
             )
         }
@@ -884,6 +912,12 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             pkgInfo?.versionCode?.toLong() ?: 0L
         }
+        val primaryAbi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+        } else {
+            @Suppress("DEPRECATION")
+            Build.CPU_ABI?.takeIf { it.isNotEmpty() } ?: "unknown"
+        }
         val info = DebugInfoFormatter.format(
             versionName = versionName,
             versionCode = versionCode,
@@ -891,7 +925,7 @@ class MainActivity : Activity() {
             androidRelease = Build.VERSION.RELEASE ?: "unknown",
             sdkInt = Build.VERSION.SDK_INT,
             deviceModel = Build.MODEL ?: "unknown",
-            primaryAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown",
+            primaryAbi = primaryAbi,
             backend = activeBackend,
             monitorMode = monitorMode,
             bundledAvailable = resolveBundledHtopPath() != null,
@@ -899,9 +933,7 @@ class MainActivity : Activity() {
             rows = lastRows,
             isTv = isTvDevice,
         )
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("android-htop-gui debug info", info))
-        Toast.makeText(this, R.string.toast_copied_debug_info, Toast.LENGTH_SHORT).show()
+        copyTextToClipboard("android-htop-gui debug info", info, R.string.toast_copied_debug_info)
     }
 
     private fun sessionExitMessage(
@@ -941,6 +973,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        activityDestroyed = true
         terminalView.removeCallbacks(pendingResizeWinch)
         guideDialog?.dismiss()
         guideDialog = null
@@ -948,8 +981,11 @@ class MainActivity : Activity() {
         tvBarToast?.cancel()
         tvBarToast = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            (backCallback as? OnBackInvokedCallback)?.let {
-                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            if (backCallbackRegistered) {
+                (backCallback as? OnBackInvokedCallback)?.let {
+                    onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+                }
+                backCallbackRegistered = false
             }
             backCallback = null
         }

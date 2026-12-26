@@ -1,0 +1,4 @@
+- Dynamic overflow toolbar that moves only buttons that don't fit into the "..." menu
+- Keep F1-F10 grouped under a single Fn button on all screen sizes
+- Cross-API stability fixes for IME detection, popups, async font loading, PTY teardown, and shell fallbacks
+- Add classic sideload variant for Android 4.1+ (API 16+, armeabi-v7a and x86)

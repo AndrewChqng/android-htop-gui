@@ -1,0 +1,4 @@
+- Add classic variant for Android 4.1+ (API 16+, armeabi-v7a and x86)
+- Dynamic overflow toolbar with grouped Fn popup and ASCII compatibility fixes
+- Cross-API stability improvements for popups, font loading, PTY teardown, and shell fallbacks
+- Fix touch handling and window insets on older Android versions

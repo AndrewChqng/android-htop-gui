@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.Dialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -128,7 +130,7 @@ object FirstUseGuideDialog {
                 addView(
                     debugBtn,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiTheme.dp(activity, 36)).apply {
-                        marginEnd = UiTheme.dp(activity, 8)
+                        UiTheme.setMarginEnd(this, UiTheme.dp(activity, 8))
                     },
                 )
             }
@@ -152,8 +154,21 @@ object FirstUseGuideDialog {
 
     fun resize(activity: Activity, dialog: Dialog, isTvDevice: Boolean) {
         dialog.window?.apply {
-            val widthPx = (activity.resources.displayMetrics.widthPixels * if (isTvDevice) 0.72f else 0.90f).toInt()
-            val maxHeightPx = (activity.resources.displayMetrics.heightPixels * 0.85f).toInt()
+            val availWidthPx: Int
+            val availHeightPx: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val wmMetrics = activity.windowManager.currentWindowMetrics
+                val insets = wmMetrics.windowInsets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                )
+                availWidthPx = (wmMetrics.bounds.width() - insets.left - insets.right).coerceAtLeast(1)
+                availHeightPx = (wmMetrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(1)
+            } else {
+                availWidthPx = activity.resources.displayMetrics.widthPixels
+                availHeightPx = activity.resources.displayMetrics.heightPixels
+            }
+            val widthPx = (availWidthPx * if (isTvDevice) 0.72f else 0.90f).toInt()
+            val maxHeightPx = (availHeightPx * 0.85f).toInt()
             setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
             decorView.post {
                 if (dialog.isShowing && decorView.height > maxHeightPx) {

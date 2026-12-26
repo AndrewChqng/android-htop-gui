@@ -40,7 +40,7 @@ object TerminalFont {
     )
 
     private val SKIP_SCRIPT_REGEX = Regex(
-        """^(AndroidClock|CarroisGothic|ComingSoon|DancingScript|FZZW|Myanmar|NotoColor|NotoNaskh|NotoSans[A-Z]|NotoSerif[A-Z]|OSans-Solid-Digits|.*Emoji.*|.*Clock.*|.*Symbol.*|.*Math.*|.*CJK.*|.*Hans.*|.*Hant.*)""",
+        """^(AndroidClock|CarroisGothic|ComingSoon|DancingScript|DroidNaskh|DroidSans(Armenian|Devanagari|Ethiopic|Fallback|Georgian|Hebrew|Tamil|Thai)|FZZW|Myanmar|NotoColor|NotoNaskh|NotoSans[A-Z]|NotoSerif[A-Z]|OSans-Solid-Digits|.*Emoji.*|.*Clock.*|.*Symbol.*|.*Math.*|.*CJK.*|.*Hans.*|.*Hant.*)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -146,6 +146,22 @@ object TerminalFont {
             }
         }
         return Typeface.MONOSPACE
+    }
+
+    fun loadOptionsAsync(defaultLabel: String, onLoaded: (List<TerminalFontOption>) -> Unit) {
+        cachedOptions?.let { (cachedLabel, list) ->
+            if (cachedLabel == defaultLabel) {
+                onLoaded(list)
+                return
+            }
+        }
+        Thread({
+            val options = loadOptions(defaultLabel)
+            onLoaded(options)
+        }, "htop-font-scan").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     fun loadOptions(defaultLabel: String): List<TerminalFontOption> {

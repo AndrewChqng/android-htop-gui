@@ -16,10 +16,12 @@ class PtySession(
     private val wakeFd = AtomicInteger(-1)
     private val childPid = AtomicInteger(-1)
     private val closed = AtomicBoolean(false)
+    private val exited = AtomicBoolean(false)
     private val exitReported = AtomicBoolean(false)
     private val fdUsers = AtomicInteger(1)
     private val fdLock = ReentrantReadWriteLock()
     private val pauseLock = Object()
+    private val signalLock = Any()
     private val writer = QueuedFdWriter("htop-pty-write")
 
     @Volatile
@@ -81,6 +83,8 @@ class PtySession(
 
         Thread({
             val status = PtyNative.waitFor(pid)
+            exited.set(true)
+            childPid.set(-1)
             synchronized(pauseLock) {
                 paused = false
                 pauseLock.notifyAll()
@@ -143,13 +147,15 @@ class PtySession(
         if (!changed) {
             return
         }
-        val pid = childPid.get()
-        if (pid > 0) {
-            PtyNative.sendSignal(pid, if (paused) PtyNative.SIGSTOP else PtyNative.SIGCONT)
+        synchronized(signalLock) {
+            val pid = childPid.get()
+            if (pid > 0 && !closed.get() && !exited.get()) {
+                PtyNative.sendSignal(pid, if (paused) PtyNative.SIGSTOP else PtyNative.SIGCONT)
+            }
         }
     }
 
-    override fun isRunning(): Boolean = !closed.get() && !exitReported.get() && childPid.get() > 0
+    override fun isRunning(): Boolean = !closed.get() && !exited.get() && !exitReported.get() && childPid.get() > 0
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) {
@@ -163,18 +169,25 @@ class PtySession(
         if (wFd >= 0) {
             PtyNative.signalWakeFd(wFd)
         }
-        val pid = childPid.get()
+        val pid = synchronized(signalLock) {
+            val p = childPid.get()
+            if (p > 0 && !exited.get()) {
+                PtyNative.sendSignal(p, PtyNative.SIGHUP)
+                PtyNative.sendSignal(p, PtyNative.SIGTERM)
+                PtyNative.sendSignal(p, PtyNative.SIGCONT)
+                p
+            } else {
+                -1
+            }
+        }
         if (pid > 0) {
-            PtyNative.sendSignal(pid, PtyNative.SIGHUP)
-            PtyNative.sendSignal(pid, PtyNative.SIGTERM)
-            PtyNative.sendSignal(pid, PtyNative.SIGCONT)
             Thread({
                 try {
                     Thread.sleep(300)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
-                if (childPid.get() == pid && !exitReported.get()) {
+                if (childPid.get() == pid && !exited.get()) {
                     PtyNative.sendSignal(pid, PtyNative.SIGKILL)
                 }
             }, "htop-pty-kill").apply {
