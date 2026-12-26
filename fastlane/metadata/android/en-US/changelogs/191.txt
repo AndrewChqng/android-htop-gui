@@ -1,0 +1,5 @@
+- Fix exit 159 (SIGSYS) crash on Android 11/seccomp caused by close_range() syscall
+- Coalesce scroll/fling arrow input and optimize rendering with ByteArray attrs and row fast-skip
+- Fix wide-character attribute cleanup and accurate flavor reporting in debug info
+- Wire Ctrl+Shift+V bracketed paste and numpad application keypad mode
+- Move TV overscan and F-key hints to strings.xml and refactor UI helpers

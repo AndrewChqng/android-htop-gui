@@ -14,14 +14,14 @@ android {
     compileSdk = 37
     ndkVersion = if (enableClassic) "23.2.8568313" else "28.2.13676358"
 
-    val baseVersionCode = 18
+    val baseVersionCode = 19
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 37
         versionCode = baseVersionCode * 10 + 2
-        versionName = "1.5.10"
+        versionName = "1.5.11"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
