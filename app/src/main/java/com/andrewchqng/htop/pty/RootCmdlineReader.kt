@@ -31,7 +31,8 @@ object RootCmdlineReader {
             val outputHolder = arrayOf("")
             val reader = Thread {
                 outputHolder[0] = runCatching {
-                    proc.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+                    val r = proc.inputStream.bufferedReader(Charsets.UTF_8)
+                    try {
                         val buf = CharArray(8192)
                         val sb = StringBuilder()
                         var total = 0
@@ -42,6 +43,8 @@ object RootCmdlineReader {
                             total += n
                         }
                         sb.toString().trim()
+                    } finally {
+                        runCatching { r.close() }
                     }
                 }.getOrDefault("")
             }.apply {

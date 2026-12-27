@@ -481,7 +481,7 @@ class ExtraKeysBar @JvmOverloads constructor(
         }
     }
 
-    private fun buildKeySpecs(): List<KeySpec> = buildList {
+    private fun buildKeySpecs(): List<KeySpec> = ArrayList<KeySpec>(32).apply {
         add(KeySpec.Action("KB", R.string.help_key_kb, fullWidth = verticalSidebar) { onToggleKeyboard?.invoke() })
         add(KeySpec.Bytes("ESC", R.string.help_key_esc, byteArrayOf(0x1B)))
         add(KeySpec.Bytes("TAB", R.string.help_key_tab, byteArrayOf('\t'.code.toByte())))
@@ -632,7 +632,7 @@ class ExtraKeysBar @JvmOverloads constructor(
     }
 
     private fun showMonitorModeMenu() {
-        val options = buildList {
+        val options = ArrayList<Pair<MonitorMode, String>>(3).apply {
             add(MonitorMode.HTOP to context.getString(R.string.monitor_system_htop))
             if (bundledAvailable) {
                 add(MonitorMode.BUNDLED_HTOP to context.getString(R.string.monitor_bundled_htop))

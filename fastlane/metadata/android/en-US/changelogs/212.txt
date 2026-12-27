@@ -1,0 +1,3 @@
+- Shrink APK/AAB size by another ~8-10% via -Oz, full LTO, linker ICF, single xterm-256color terminfo, and R8/Kotlin stdlib pruning
+- Unify Google Play standard AAB across Android 5.0+ (API 21-37) with Shizuku dynamically enabled on Android 7.0+ (API 24+)
+- Remove redundant roundIcon duplicate vector resources

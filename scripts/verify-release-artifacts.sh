@@ -2,13 +2,17 @@
 set -euo pipefail
 
 CLASSIC_MODE=0
+STANDARD_API21_MODE=0
 if [ "${1:-}" = "--classic" ]; then
     CLASSIC_MODE=1
+    shift
+elif [ "${1:-}" = "--standard-api21" ]; then
+    STANDARD_API21_MODE=1
     shift
 fi
 
 if [ "$#" -lt 2 ]; then
-    echo "Usage: $0 [--classic] <readelf-bin> <sdk-root>" >&2
+    echo "Usage: $0 [--classic|--standard-api21] <readelf-bin> <sdk-root>" >&2
     exit 1
 fi
 
@@ -16,6 +20,28 @@ READELF="$1"
 SDK_ROOT="$2"
 ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign | sort -V | tail -n1)"
 [ -x "$ZIPALIGN" ] || { echo "ERROR: zipalign not found under $SDK_ROOT/build-tools" >&2; exit 1; }
+
+if [ "$STANDARD_API21_MODE" -eq 1 ]; then
+    if "$READELF" -s app/build/intermediates/merged_native_libs/standardRelease/mergeStandardReleaseNativeLibs/out/lib/*/libhtoppty.so \
+        | grep -E "@LIBC_"; then
+        echo "ERROR: Found post-API-21 Bionic symbol dependency in standard API 21 libhtoppty.so" >&2
+        exit 1
+    fi
+
+    for abi in arm64-v8a x86_64; do
+        bash scripts/verify-elf.sh "$READELF" \
+            "app/build/intermediates/merged_native_libs/standardRelease/mergeStandardReleaseNativeLibs/out/lib/$abi/libhtoppty.so"
+    done
+
+    if "$READELF" -n app/build/intermediates/stripped_native_libs/standardRelease/stripStandardReleaseDebugSymbols/out/lib/*/libhtoppty.so \
+        | grep -q "NT_GNU_BUILD_ID"; then
+        echo "ERROR: Found non-deterministic NT_GNU_BUILD_ID note in standard API 21 libhtoppty.so" >&2
+        exit 1
+    fi
+
+    echo "All standard API 21 AAB ELF and reproducibility checks passed."
+    exit 0
+fi
 
 if [ "$CLASSIC_MODE" -eq 1 ]; then
     if "$READELF" -s app/src/classic/jniLibs/*/libhtop_bundled.so \

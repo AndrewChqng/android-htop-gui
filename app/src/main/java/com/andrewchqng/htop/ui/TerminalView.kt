@@ -722,7 +722,7 @@ class TerminalView @JvmOverloads constructor(
             }
             val mayBeTruncated = buf.isLogicalLineFullWidth(target)
             val pid = if (enablePidLookup) {
-                ProcessRowParser.extractPid(buf.rows, buf::rowText, target)
+                ProcessRowParser.extractPid(buf.rows, { buf.rowText(it) }, target)
             } else {
                 null
             }

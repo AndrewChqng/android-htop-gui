@@ -51,7 +51,7 @@ jobs:
           chmod 600 "$keystore_path"
           echo "path=$keystore_path" >> "$GITHUB_OUTPUT"
 
-      - name: Run unit tests, Lint, signed Release APKs, and Play AAB
+      - name: Run unit tests, Lint, and signed Release APKs
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -64,15 +64,40 @@ jobs:
             lintStandardDebug \
             lintLegacyDebug \
             assembleRelease \
-            bundleStandardRelease \
-            bundleLegacyRelease \
             --console=plain
+
+      - name: Build and verify unified Play Store AAB (standard minSdk=21)
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew -PstandardMinSdk21=true \
+            lintStandardDebug \
+            bundleStandardRelease \
+            --console=plain
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          READELF="$sdk_root/ndk/${{ env.NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          bash scripts/verify-release-artifacts.sh --standard-api21 "$READELF" "$sdk_root"
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          NS = "{http://schemas.android.com/apk/res/android}"
+          aab = pathlib.Path("app/build/outputs/bundle/standardRelease/app-standard-release.aab")
+          assert aab.is_file() and aab.stat().st_size > 0, f"Missing AAB: {aab}"
+          manifest = pathlib.Path("app/build/intermediates/merged_manifest/standardRelease/processStandardReleaseMainManifest/AndroidManifest.xml")
+          root = ET.parse(manifest).getroot()
+          vc = int(root.attrib[f"{NS}versionCode"])
+          min_sdk = int(root.find("uses-sdk").attrib[f"{NS}minSdkVersion"])
+          assert min_sdk == 21, f"Expected unified standard AAB minSdk 21, got {min_sdk}"
+          print(f"Verified unified Play AAB: standard(minSdk={min_sdk}, vc={vc})")
+          PY
 
       - name: Clean up signing keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
-      - name: Verify ELF symbols, 16 KB alignment, and reproducibility
+      - name: Verify APK ELF symbols, 16 KB alignment, and reproducibility
         run: |
           sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           READELF="$sdk_root/ndk/${{ env.NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
@@ -81,8 +106,6 @@ jobs:
           import pathlib, xml.etree.ElementTree as ET
           NS = "{http://schemas.android.com/apk/res/android}"
           def inspect(flavor, cap):
-              aab = pathlib.Path(f"app/build/outputs/bundle/{flavor}Release/app-{flavor}-release.aab")
-              assert aab.is_file() and aab.stat().st_size > 0, f"Missing AAB: {aab}"
               manifest = pathlib.Path(f"app/build/intermediates/merged_manifest/{flavor}Release/process{cap}ReleaseMainManifest/AndroidManifest.xml")
               root = ET.parse(manifest).getroot()
               vc = int(root.attrib[f"{NS}versionCode"])
@@ -90,10 +113,10 @@ jobs:
               return vc, min_sdk
           leg_vc, leg_sdk = inspect("legacy", "Legacy")
           std_vc, std_sdk = inspect("standard", "Standard")
-          assert leg_sdk == 21, f"Expected legacy minSdk 21, got {leg_sdk}"
-          assert std_sdk == 24, f"Expected standard minSdk 24, got {std_sdk}"
+          assert leg_sdk == 21, f"Expected legacy APK minSdk 21, got {leg_sdk}"
+          assert std_sdk == 24, f"Expected standard APK minSdk 24, got {std_sdk}"
           assert leg_vc < std_vc, f"Expected legacy versionCode ({leg_vc}) < standard ({std_vc})"
-          print(f"Verified multi-AAB: legacy(minSdk={leg_sdk}, vc={leg_vc}) < standard(minSdk={std_sdk}, vc={std_vc})")
+          print(f"Verified APKs: legacy(minSdk={leg_sdk}, vc={leg_vc}) < standard(minSdk={std_sdk}, vc={std_vc})")
           PY
 
       - name: Verify APK signatures
@@ -118,13 +141,11 @@ jobs:
           path: dist-release/*.apk
           if-no-files-found: error
 
-      - name: Upload Play Store AABs as workflow artifact
+      - name: Upload Play Store AAB as workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: play-store-aab
-          path: |
-            app/build/outputs/bundle/standardRelease/app-standard-release.aab
-            app/build/outputs/bundle/legacyRelease/app-legacy-release.aab
+          path: app/build/outputs/bundle/standardRelease/app-standard-release.aab
           if-no-files-found: error
 
   build-classic-release:
@@ -262,6 +283,8 @@ jobs:
           | **standard** | Android 7.0+ | API 24–37 | API 37 | `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal` | Recommended; includes Shizuku support |
           | **legacy** | Android 5.0–6.0 | API 21–37 | API 37 | `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal` | Root / unprivileged only (no Shizuku) |
           | **classic** | Android 4.1–4.4 | API 16–37 | API 37 | `armeabi-v7a`, `x86`, `universal` | Root / unprivileged only (32-bit; NDK r23c) |
+
+          Google Play serves unified `standard` (API 21–37; Shizuku active on API 24+) and `classic` (API 16–20) AABs.
 
           EOF
           if [ -f "$changelog" ]; then

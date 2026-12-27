@@ -1,0 +1,2 @@
+- Shrink APK size by another ~9% via -Oz, full LTO, linker ICF, single xterm-256color terminfo, and R8/Kotlin stdlib pruning
+- Remove redundant roundIcon duplicate vector resources

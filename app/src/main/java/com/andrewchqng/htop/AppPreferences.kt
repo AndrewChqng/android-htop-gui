@@ -48,7 +48,13 @@ class AppPreferences(context: Context) {
         val saved = runCatching {
             ExecutionBackend.valueOf(prefs.getString(KEY_BACKEND, ExecutionBackend.ROOT.name).orEmpty())
         }.getOrDefault(ExecutionBackend.ROOT)
-        return parseRequestedBackend(intent) ?: saved
+        val candidate = parseRequestedBackend(intent) ?: saved
+        val shizuku = BackendFlavor.shizukuBackendOrNull()
+        return if (shizuku == null && candidate != ExecutionBackend.ROOT && candidate != ExecutionBackend.NON_ROOT) {
+            ExecutionBackend.ROOT
+        } else {
+            candidate
+        }
     }
 
     fun saveBackend(backend: ExecutionBackend) {

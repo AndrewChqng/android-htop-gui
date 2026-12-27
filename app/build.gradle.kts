@@ -9,20 +9,29 @@ val enableClassic = providers.gradleProperty("enableClassic")
     .map { it.equals("true", ignoreCase = true) }
     .getOrElse(false)
 
+val standardMinSdk21 = providers.gradleProperty("standardMinSdk21")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+val standardMinSdk = if (standardMinSdk21) 21 else 24
+
 android {
     namespace = "com.andrewchqng.htop"
     compileSdk = 37
     ndkVersion = if (enableClassic) "23.2.8568313" else "28.2.13676358"
 
-    val baseVersionCode = 20
+    val baseVersionCode = 21
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
-        minSdk = 24
+        minSdk = standardMinSdk
         targetSdk = 37
         versionCode = baseVersionCode * 10 + 2
-        versionName = "1.5.12"
+        versionName = "1.5.13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    androidResources {
+        localeFilters += "en"
     }
 
     flavorDimensions += "distribution"
@@ -30,7 +39,7 @@ android {
         create("standard") {
             dimension = "distribution"
             isDefault = true
-            minSdk = 24
+            minSdk = standardMinSdk
             versionCode = baseVersionCode * 10 + 2
             resValue("string", "flavor_name", "standard")
             proguardFile("src/standard/proguard-rules.pro")
@@ -288,6 +297,11 @@ tasks.matching { it.name in flavorPreBundleNames }.configureEach {
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.fromTarget("21")
+        freeCompilerArgs.addAll(
+            "-Xno-param-assertions",
+            "-Xno-call-assertions",
+            "-Xno-receiver-assertions",
+        )
     }
 }
 

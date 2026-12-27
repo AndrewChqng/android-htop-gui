@@ -303,9 +303,9 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         if (pid <= 0) {
             return null
         }
+        val buf = ByteArray(8192)
         val cmdline = runCatching {
-            val buf = ByteArray(8192)
-            val n = FileInputStream(File("/proc/$pid/cmdline")).use { it.read(buf) }
+            val n = readProcBytes("/proc/$pid/cmdline", buf)
             if (n > 0) {
                 String(buf, 0, n, Charsets.UTF_8)
                     .replace('\u0000', ' ')
@@ -319,8 +319,22 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
             return cmdline
         }
         return runCatching {
-            File("/proc/$pid/comm").readText().trim().takeIf { it.isNotEmpty() }
+            val n = readProcBytes("/proc/$pid/comm", buf)
+            if (n > 0) {
+                String(buf, 0, n, Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
         }.getOrNull()
+    }
+
+    private fun readProcBytes(path: String, buf: ByteArray): Int {
+        val fis = FileInputStream(path)
+        return try {
+            fis.read(buf)
+        } finally {
+            runCatching { fis.close() }
+        }
     }
 
     @Synchronized

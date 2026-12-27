@@ -126,14 +126,14 @@ class MainActivity : Activity() {
         exitBanner = ExitBannerView(
             context = this,
             bundledAvailable = bundledAvailable,
-            onSelectBackend = ::selectBackend,
-            onSelectMode = ::selectMonitorMode,
-            onClose = ::finish,
+            onSelectBackend = { selectBackend(it) },
+            onSelectMode = { selectMonitorMode(it) },
+            onClose = { finish() },
         )
 
         sandboxNoticeBar = SandboxNoticeBar.create(
             context = this,
-            onSelectShizuku = ::selectBackend,
+            onSelectShizuku = { selectBackend(it) },
             onDismiss = { sandboxNoticeDismissed = true },
         )
 
@@ -195,16 +195,16 @@ class MainActivity : Activity() {
 
         flavorSessionHost = BackendFlavor.SessionHost(
             activity = this,
-            onNotice = ::appendTerminalNotice,
-            onBanner = ::showExitBanner,
-            onStartBackend = ::startSession,
+            onNotice = { appendTerminalNotice(it) },
+            onBanner = { showExitBanner(it) },
+            onStartBackend = { startSession(it) },
         ).also { it.register() }
         sessionController = TerminalSessionController(
             sessionHost = flavorSessionHost,
             filesDir = filesDir,
-            bundledHtopPath = ::resolveBundledHtopPath,
+            bundledHtopPath = { resolveBundledHtopPath() },
             onEmulatorChanged = { terminalView.emulator = it },
-            onScreenUpdated = terminalView::notifyScreenUpdated,
+            onScreenUpdated = { terminalView.notifyScreenUpdated() },
             onExit = { generation, mode, backend, code ->
                 runOnUiThread {
                     if (!activityDestroyed && !isFinishing && sessionController.isCurrent(generation)) {
@@ -218,7 +218,7 @@ class MainActivity : Activity() {
 
         wireCallbacks()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            backCallback = Api33Impl.createBackCallback(::handleBackNavigation)
+            backCallback = Api33Impl.createBackCallback { handleBackNavigation() }
             syncBackCallbackState()
         }
         syncDefaultFocus()
@@ -491,9 +491,9 @@ class MainActivity : Activity() {
             startSession(activeBackend)
         }
 
-        extraKeysBar.onSelectMonitorMode = ::selectMonitorMode
-        extraKeysBar.onSelectBackend = ::selectBackend
-        extraKeysBar.onSelectOverscan = ::selectOverscanPreset
+        extraKeysBar.onSelectMonitorMode = { selectMonitorMode(it) }
+        extraKeysBar.onSelectBackend = { selectBackend(it) }
+        extraKeysBar.onSelectOverscan = { selectOverscanPreset(it) }
 
         extraKeysBar.onSelectFont = { fontId ->
             appPrefs.saveFontId(fontId)
@@ -865,7 +865,7 @@ class MainActivity : Activity() {
         guideDialog = FirstUseGuideDialog.show(
             activity = this,
             isTvDevice = isTvDevice,
-            onCopyDebugInfo = ::copyDebugInfoToClipboard,
+            onCopyDebugInfo = { copyDebugInfoToClipboard() },
         ) {
             guideDialog = null
             waitingForGuideDismiss = false

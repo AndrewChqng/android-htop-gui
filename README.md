@@ -6,7 +6,7 @@ Runs `htop` or `top` inside a C JNI pseudo-terminal (`/dev/ptmx` PTY) with full 
 
 - **Zero setup**: Ships a bundled native [`htop 3.5.3`](https://github.com/arter97/android-htop) (`libhtop_bundled.so`) with statically linked `ncurses 6.6` and compiled-in terminfo.
 - **Offline by design**: No `INTERNET` permission, no ads, no telemetry.
-- **Tiny footprint**: ~400–445 KB per-ABI split APKs (~1.2–1.3 MB universal).
+- **Tiny footprint**: ~270–300 KB per-ABI split APKs (~470–800 KB universal).
 
 <p>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.andrewchqng.htop%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAndrewChqng%2Fandroid-htop-gui%22%2C%22author%22%3A%22AndrewChqng%22%2C%22name%22%3A%22Android%20htop%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%7D%22%7D"><img src="docs/badge_obtainium.png" alt="Get Android htop GUI on Obtainium" height="56"></a>
@@ -71,8 +71,8 @@ All three flavors target **API 37** (`compileSdk = 37`, `targetSdk = 37`):
 ### Install Options
 
 1. **[Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.andrewchqng.htop%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAndrewChqng%2Fandroid-htop-gui%22%2C%22author%22%3A%22AndrewChqng%22%2C%22name%22%3A%22Android%20htop%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%7D%22%7D)** *(recommended)* — automatically picks your device's per-ABI APK and keeps it updated.
-2. **[GitHub Releases](https://github.com/AndrewChqng/android-htop-gui/releases/latest)** — download the matching per-ABI split APK (~400–445 KB), `universal` APK (~1.2–1.3 MB), or `.apks` bundle.
-3. **[Google Play (Closed Test)](https://play.google.com/store/apps/details?id=com.andrewchqng.htop)** — join the [Google Group](https://groups.google.com/g/andrewchqng-testing-group) and opt in at the [testing page](https://play.google.com/apps/testing/com.andrewchqng.htop) first. Google Play automatically serves `classic`, `legacy`, or `standard` for your device.
+2. **[GitHub Releases](https://github.com/AndrewChqng/android-htop-gui/releases/latest)** — download the matching per-ABI split APK (~270–300 KB), `universal` APK (~470–800 KB), or `.apks` bundle.
+3. **[Google Play (Closed Test)](https://play.google.com/store/apps/details?id=com.andrewchqng.htop)** — join the [Google Group](https://groups.google.com/g/andrewchqng-testing-group) and opt in at the [testing page](https://play.google.com/apps/testing/com.andrewchqng.htop) first. Google Play serves `classic` (API 16–20) and a unified `standard` AAB (API 21–37; Shizuku enabled on API 24+).
 
 ### Why Not Just Use Termux?
 
@@ -167,10 +167,13 @@ A daily GitHub Actions workflow ([`.github/workflows/update-bundled-htop.yml`](.
 Copy [`keystore.properties.example`](keystore.properties.example) to `keystore.properties` (gitignored) or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`:
 
 ```bash
-# standard (vc = base*10+2) & legacy (vc = base*10+1)
-./gradlew testDebugUnitTest assembleRelease bundleStandardRelease bundleLegacyRelease
+# GitHub APKs: standard (API 24+, vc = base*10+2) & legacy (API 21+, vc = base*10+1)
+./gradlew testDebugUnitTest assembleRelease
 
-# classic (vc = base*10)
+# Google Play unified standard AAB (API 21-37, vc = base*10+2; Shizuku gated to API 24+)
+./gradlew -PstandardMinSdk21=true lintStandardDebug bundleStandardRelease
+
+# classic APKs & Play AAB (API 16+, vc = base*10)
 ./gradlew -PenableClassic=true testClassicDebugUnitTest assembleClassicRelease bundleClassicRelease
 ```
 

@@ -225,12 +225,14 @@ object TerminalFont {
             )
         }
 
-        return buildList {
+        val result = ArrayList<TerminalFontOption>(1 + monoOptions.size + otherOptions.size + familyOptions.size).apply {
             add(TerminalFontOption(DEFAULT_FONT_ID, defaultLabel, defaultMono))
             addAll(monoOptions)
             addAll(otherOptions)
             addAll(familyOptions)
-        }.also { cachedOptions = defaultLabel to it }
+        }
+        cachedOptions = defaultLabel to result
+        return result
     }
 
     private fun isMonoFast(paint: Paint, base: Typeface): Boolean =

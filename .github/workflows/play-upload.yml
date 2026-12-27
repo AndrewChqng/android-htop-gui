@@ -67,14 +67,15 @@ jobs:
           leg_aab="$(find play-aabs -type f -name 'app-legacy-release.aab' | head -n1)"
           cls_aab="$(find play-aabs -type f -name 'app-classic-release.aab' | head -n1)"
           [ -n "$std_aab" ] || { echo "ERROR: missing app-standard-release.aab" >&2; find play-aabs -maxdepth 3; exit 1; }
-          [ -n "$leg_aab" ] || { echo "ERROR: missing app-legacy-release.aab" >&2; find play-aabs -maxdepth 3; exit 1; }
-          aab_list="${leg_aab},${std_aab}"
+          aab_list="$std_aab"
+          if [ -n "$leg_aab" ]; then
+            aab_list="${leg_aab},${aab_list}"
+          fi
           if [ -n "$cls_aab" ]; then
             aab_list="${cls_aab},${aab_list}"
-            ls -lh "$cls_aab" "$leg_aab" "$std_aab"
-          else
-            ls -lh "$leg_aab" "$std_aab"
           fi
+          IFS=',' read -r -a aab_files <<< "$aab_list"
+          ls -lh "${aab_files[@]}"
           echo "aab_paths=$aab_list" >> "$GITHUB_OUTPUT"
 
       - name: Decode Play Console service account key

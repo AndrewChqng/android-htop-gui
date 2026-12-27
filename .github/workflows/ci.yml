@@ -39,6 +39,22 @@ jobs:
           READELF="$sdk_root/ndk/${{ env.NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           bash scripts/verify-release-artifacts.sh "$READELF" "$sdk_root"
 
+      - name: Verify unified Play AAB (standard minSdk=21)
+        run: |
+          ./gradlew -PstandardMinSdk21=true lintStandardDebug bundleStandardRelease --console=plain
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          READELF="$sdk_root/ndk/${{ env.NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          bash scripts/verify-release-artifacts.sh --standard-api21 "$READELF" "$sdk_root"
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          NS = "{http://schemas.android.com/apk/res/android}"
+          manifest = pathlib.Path("app/build/intermediates/merged_manifest/standardRelease/processStandardReleaseMainManifest/AndroidManifest.xml")
+          root = ET.parse(manifest).getroot()
+          min_sdk = int(root.find("uses-sdk").attrib[f"{NS}minSdkVersion"])
+          assert min_sdk == 21, f"Expected unified standard AAB minSdk 21, got {min_sdk}"
+          print(f"Verified unified standard AAB minSdk={min_sdk}")
+          PY
+
   build-classic:
     runs-on: ubuntu-24.04
     env:

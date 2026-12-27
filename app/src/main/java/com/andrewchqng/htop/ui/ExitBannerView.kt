@@ -56,7 +56,7 @@ class ExitBannerView(
         }
         firstButton = restartRootBtn
         actionsRow.addView(restartRootBtn)
-        BackendFlavor.addExtraBannerButtons(actionsRow, ::makeBannerButton, onSelectBackend)
+        BackendFlavor.addExtraBannerButtons(actionsRow, { text, help, onClick -> makeBannerButton(text, help, onClick) }, onSelectBackend)
         actionsRow.addView(
             makeBannerButton(
                 context.getString(R.string.btn_run_non_root),

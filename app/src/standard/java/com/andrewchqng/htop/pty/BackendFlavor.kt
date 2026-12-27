@@ -2,9 +2,12 @@ package com.andrewchqng.htop.pty
 
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import android.widget.Button
 import android.widget.LinearLayout
+import androidx.annotation.ChecksSdkIntAtLeast
+import androidx.annotation.RequiresApi
 import com.andrewchqng.htop.R
 import com.andrewchqng.htop.shizuku.ShizukuHelper
 import com.andrewchqng.htop.shizuku.ShizukuPtySession
@@ -17,11 +20,22 @@ object BackendFlavor {
     private const val TAG = "BackendFlavor"
     private const val SHIZUKU_REQ_CODE = 4201
 
-    fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> = listOf(
-        BackendFlavorCommon.rootOption(context),
-        ExecutionBackend.SHIZUKU to context.getString(R.string.backend_shizuku_option),
-        BackendFlavorCommon.userOption(context),
-    )
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.N)
+    private fun isShizukuSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+
+    fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> =
+        if (isShizukuSupported()) {
+            listOf(
+                BackendFlavorCommon.rootOption(context),
+                ExecutionBackend.SHIZUKU to context.getString(R.string.backend_shizuku_option),
+                BackendFlavorCommon.userOption(context),
+            )
+        } else {
+            listOf(
+                BackendFlavorCommon.rootOption(context),
+                BackendFlavorCommon.userOption(context),
+            )
+        }
 
     fun displayName(context: android.content.Context, backend: ExecutionBackend): String =
         BackendFlavorCommon.commonDisplayName(context, backend)
@@ -32,12 +46,12 @@ object BackendFlavor {
             ?: Triple(UiTheme.CYAN_FILL, UiTheme.CYAN_STROKE, UiTheme.CYAN_TEXT)
 
     fun parseBackendExtra(raw: String?): ExecutionBackend? = when (raw?.lowercase()) {
-        "shizuku", "shz" -> ExecutionBackend.SHIZUKU
+        "shizuku", "shz" -> if (isShizukuSupported()) ExecutionBackend.SHIZUKU else null
         else -> BackendFlavorCommon.parseCommonBackendExtra(raw)
     }
 
     fun configPaths(filesDir: File, backend: ExecutionBackend): Pair<String, String> =
-        if (backend == ExecutionBackend.SHIZUKU) {
+        if (isShizukuSupported() && backend == ExecutionBackend.SHIZUKU) {
             "/data/local/tmp/.android-htop-shizuku/config" to "/data/local/tmp/.android-htop-shizuku/home"
         } else {
             BackendFlavorCommon.appConfigPaths(filesDir)
@@ -48,6 +62,7 @@ object BackendFlavor {
         makeButton: (String, String?, () -> Unit) -> Button,
         onSelect: (ExecutionBackend) -> Unit,
     ) {
+        if (!isShizukuSupported()) return
         val btn = makeButton(
             row.context.getString(R.string.btn_use_shizuku),
             row.context.getString(R.string.help_banner_use_shizuku),
@@ -57,7 +72,8 @@ object BackendFlavor {
         row.addView(btn)
     }
 
-    fun shizukuBackendOrNull(): ExecutionBackend? = ExecutionBackend.SHIZUKU
+    fun shizukuBackendOrNull(): ExecutionBackend? =
+        if (isShizukuSupported()) ExecutionBackend.SHIZUKU else null
 
     class SessionHost(
         private val activity: Activity,
@@ -66,30 +82,20 @@ object BackendFlavor {
         private val onStartBackend: (ExecutionBackend) -> Unit,
     ) : TerminalSessionHost {
         private var pendingShizukuStart = false
-
-        private val permissionListener =
-            Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-                if (requestCode == SHIZUKU_REQ_CODE) {
-                    activity.runOnUiThread {
-                        if (!activity.isDestroyed && !activity.isFinishing && pendingShizukuStart) {
-                            pendingShizukuStart = false
-                            if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                                onStartBackend(ExecutionBackend.SHIZUKU)
-                            } else {
-                                onNotice(activity.getString(R.string.notice_shizuku_permission_denied) + "\r\n")
-                                onBanner(activity.getString(R.string.banner_shizuku_permission_denied))
-                            }
-                        }
-                    }
-                }
-            }
+        private var permissionListener: Any? = null
 
         fun register() {
-            runCatching {
-                Shizuku.addRequestPermissionResultListener(permissionListener)
-            }.onFailure {
-                Log.w(TAG, "Failed to register Shizuku permission listener", it)
-            }
+            if (!isShizukuSupported()) return
+            permissionListener = Api24Impl.registerPermissionListener(
+                activity = activity,
+                isPending = { pendingShizukuStart },
+                clearPending = { pendingShizukuStart = false },
+                onGranted = { onStartBackend(ExecutionBackend.SHIZUKU) },
+                onDenied = {
+                    onNotice(activity.getString(R.string.notice_shizuku_permission_denied) + "\r\n")
+                    onBanner(activity.getString(R.string.banner_shizuku_permission_denied))
+                },
+            )
         }
 
         override fun onSessionReset() {
@@ -107,7 +113,7 @@ object BackendFlavor {
             onOutput: (ByteArray, Int) -> Unit,
             onExit: (Int) -> Unit,
         ): TerminalSession? {
-            if (backend == ExecutionBackend.SHIZUKU) {
+            if (isShizukuSupported() && backend == ExecutionBackend.SHIZUKU) {
                 if (!ShizukuHelper.isRunning()) {
                     onNotice(activity.getString(R.string.notice_shizuku_not_running) + "\r\n")
                     onBanner(activity.getString(R.string.banner_shizuku_not_running))
@@ -139,12 +145,51 @@ object BackendFlavor {
         }
 
         fun destroy() {
+            if (!isShizukuSupported()) return
+            Api24Impl.unregisterPermissionListener(permissionListener)
+            permissionListener = null
+            ShizukuPtySession.release(activity)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    private object Api24Impl {
+        fun registerPermissionListener(
+            activity: Activity,
+            isPending: () -> Boolean,
+            clearPending: () -> Unit,
+            onGranted: () -> Unit,
+            onDenied: () -> Unit,
+        ): Any {
+            val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+                if (requestCode == SHIZUKU_REQ_CODE) {
+                    activity.runOnUiThread {
+                        if (!activity.isDestroyed && !activity.isFinishing && isPending()) {
+                            clearPending()
+                            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                                onGranted()
+                            } else {
+                                onDenied()
+                            }
+                        }
+                    }
+                }
+            }
             runCatching {
-                Shizuku.removeRequestPermissionResultListener(permissionListener)
+                Shizuku.addRequestPermissionResultListener(listener)
+            }.onFailure {
+                Log.w(TAG, "Failed to register Shizuku permission listener", it)
+            }
+            return listener
+        }
+
+        fun unregisterPermissionListener(listener: Any?) {
+            val typed = listener as? Shizuku.OnRequestPermissionResultListener ?: return
+            runCatching {
+                Shizuku.removeRequestPermissionResultListener(typed)
             }.onFailure {
                 Log.w(TAG, "Failed to unregister Shizuku permission listener", it)
             }
-            ShizukuPtySession.release(activity)
         }
     }
 }

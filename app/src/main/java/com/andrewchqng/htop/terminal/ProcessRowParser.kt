@@ -5,7 +5,7 @@ object ProcessRowParser {
     private val PID_TOKEN_REGEX = Regex("""\bPID\b""")
 
     fun extractPid(rows: List<String>, targetRow: Int): Int? =
-        extractPid(rows.size, rows::get, targetRow)
+        extractPid(rows.size, { rows[it] }, targetRow)
 
     fun extractPid(rowCount: Int, rowAt: (Int) -> String, targetRow: Int): Int? {
         if (targetRow !in 0 until rowCount) {
