@@ -14,9 +14,6 @@ import java.io.File
 
 object BackendFlavor {
 
-    const val SUPPORTS_SHIZUKU = true
-    const val FLAVOR_NAME = "standard"
-
     private const val TAG = "BackendFlavor"
     private const val SHIZUKU_REQ_CODE = 4201
 
@@ -48,13 +45,15 @@ object BackendFlavor {
 
     fun addExtraBannerButtons(
         row: LinearLayout,
-        makeButton: (String, () -> Unit) -> Button,
+        makeButton: (String, String?, () -> Unit) -> Button,
         onSelect: (ExecutionBackend) -> Unit,
     ) {
-        val btn = makeButton(row.context.getString(R.string.btn_use_shizuku)) {
+        val btn = makeButton(
+            row.context.getString(R.string.btn_use_shizuku),
+            row.context.getString(R.string.help_banner_use_shizuku),
+        ) {
             onSelect(ExecutionBackend.SHIZUKU)
         }
-        UiTheme.attachHelpLabel(btn, row.context.getString(R.string.help_banner_use_shizuku))
         row.addView(btn)
     }
 

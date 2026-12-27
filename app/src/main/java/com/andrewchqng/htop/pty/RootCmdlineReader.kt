@@ -15,11 +15,17 @@ object RootCmdlineReader {
             val cmd =
                 "if [ -r /proc/$pid/cmdline ]; then tr '\\000' ' ' < /proc/$pid/cmdline; " +
                     "elif [ -r /proc/$pid/comm ]; then cat /proc/$pid/comm; fi"
-            val pb = ProcessBuilder(
-                "/system/bin/sh",
-                "-c",
-                "su -c ${HtopCommandBuilder.shellQuoteSingle(cmd)}",
-            )
+            val suResolveAndRun =
+                "export PATH=\"${HtopCommandBuilder.EXTENDED_PATH}:\${PATH}\"; " +
+                    "SU=\$(command -v su 2>/dev/null); " +
+                    "if [ -z \"\$SU\" ]; then " +
+                    "for p in /product/bin/su /debug_ramdisk/su /system/bin/su /system/xbin/su /sbin/su /su/bin/su; do " +
+                    "if [ -x \"\$p\" ]; then SU=\"\$p\"; break; fi; " +
+                    "done; " +
+                    "fi; " +
+                    "[ -n \"\$SU\" ] || exit 126; " +
+                    "exec \"\$SU\" -c ${HtopCommandBuilder.shellQuoteSingle(cmd)}"
+            val pb = ProcessBuilder("/system/bin/sh", "-c", suResolveAndRun)
             pb.redirectErrorStream(false)
             val proc = pb.start()
             val outputHolder = arrayOf("")

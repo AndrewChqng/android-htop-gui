@@ -552,11 +552,25 @@ class TerminalBuffer(initialCols: Int = 80, initialRows: Int = 24) {
         return lastCell > ' '.code || lastCell == WIDE_CONTINUATION
     }
 
+    private fun isRowBlank(row: Int): Boolean {
+        val off = row * cols
+        val end = off + cols
+        val cArr = active.chars
+        for (i in off until end) {
+            val cp = cArr[i]
+            if (cp > ' '.code && cp != WIDE_CONTINUATION) {
+                return false
+            }
+        }
+        return true
+    }
+
     fun snapshotText(): String {
         var lastNonEmpty = -1
-        for (r in 0 until rows) {
-            if (rowText(r).isNotEmpty()) {
+        for (r in rows - 1 downTo 0) {
+            if (!isRowBlank(r)) {
                 lastNonEmpty = r
+                break
             }
         }
         if (lastNonEmpty < 0) {

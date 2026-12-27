@@ -80,14 +80,6 @@ object PtyNative {
     ): Int
 
     @JvmStatic
-    external fun readFd(
-        fd: Int,
-        buffer: ByteArray,
-        offset: Int,
-        length: Int,
-    ): Int
-
-    @JvmStatic
     external fun writeFd(
         fd: Int,
         buffer: ByteArray,
@@ -100,9 +92,6 @@ object PtyNative {
 
     @JvmStatic
     external fun sendSignal(pid: Int, signal: Int): Int
-
-    @JvmStatic
-    external fun bridgeFd(srcFd: Int, dstFd: Int): Int
 
     @JvmStatic
     external fun closeFd(fd: Int)

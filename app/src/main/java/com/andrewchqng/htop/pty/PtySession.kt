@@ -21,6 +21,7 @@ class PtySession(
     private val fdUsers = AtomicInteger(1)
     private val fdLock = ReentrantReadWriteLock()
     private val pauseLock = Object()
+    private val exitMonitor = Object()
     private val signalLock = Any()
     private val writer = QueuedFdWriter("htop-pty-write")
 
@@ -85,6 +86,9 @@ class PtySession(
             val status = PtyNative.waitFor(pid)
             exited.set(true)
             childPid.set(-1)
+            synchronized(exitMonitor) {
+                exitMonitor.notifyAll()
+            }
             synchronized(pauseLock) {
                 paused = false
                 pauseLock.notifyAll()
@@ -169,30 +173,16 @@ class PtySession(
         if (wFd >= 0) {
             PtyNative.signalWakeFd(wFd)
         }
-        val pid = synchronized(signalLock) {
+        synchronized(signalLock) {
             val p = childPid.get()
             if (p > 0 && !exited.get()) {
-                PtyNative.sendSignal(p, PtyNative.SIGHUP)
-                PtyNative.sendSignal(p, PtyNative.SIGTERM)
-                PtyNative.sendSignal(p, PtyNative.SIGCONT)
-                p
-            } else {
-                -1
-            }
-        }
-        if (pid > 0) {
-            Thread({
-                try {
-                    Thread.sleep(300)
-                } catch (_: InterruptedException) {
-                    return@Thread
-                }
-                if (childPid.get() == pid && !exited.get()) {
-                    PtyNative.sendSignal(pid, PtyNative.SIGKILL)
-                }
-            }, "htop-pty-kill").apply {
-                isDaemon = true
-                start()
+                ChildProcessKiller.scheduleGracefulKill(
+                    pid = p,
+                    exited = exited,
+                    exitMonitor = exitMonitor,
+                    threadName = "htop-pty-kill",
+                    isStillActive = { childPid.get() == p },
+                )
             }
         }
         writer.shutdownNow()

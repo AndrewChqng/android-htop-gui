@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -17,17 +18,17 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.isVisible
+import androidx.annotation.RequiresApi
+import androidx.annotation.StringRes
 import com.andrewchqng.htop.pty.BackendFlavor
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.MonitorMode
@@ -43,7 +44,6 @@ import com.andrewchqng.htop.ui.InputEncoder
 import com.andrewchqng.htop.ui.SandboxNoticeBar
 import com.andrewchqng.htop.ui.TerminalFont
 import com.andrewchqng.htop.ui.TerminalView
-import com.andrewchqng.htop.ui.TvMenuState
 import com.andrewchqng.htop.ui.TvOverscanPreset
 import com.andrewchqng.htop.ui.UiTheme
 import java.io.File
@@ -78,7 +78,6 @@ class MainActivity : Activity() {
     private var lastInsetTop = 0
     private var lastInsetRight = 0
     private var lastInsetBottom = 0
-    private var lastImeInsetBottom = 0
     private var waitingForGuideDismiss = false
     private var autoFallbackRootRemaining = false
     private var autoFallbackModeRemaining = false
@@ -98,17 +97,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-        }
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
 
         isTvDevice = detectTelevision()
         appPrefs = AppPreferences(this)
@@ -177,21 +165,32 @@ class MainActivity : Activity() {
         applyBarLayout(vertical = useVerticalBar, restoreBarFocus = false)
 
         setContentView(rootLayout)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Api30Impl.configureEdgeToEdge(window)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Api21Impl.configureEdgeToEdge(window)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Api29Impl.disableNavBarContrast(window)
+        }
         applyRootPadding()
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { _, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
-            )
-            lastInsetLeft = insets.left
-            lastInsetTop = insets.top
-            lastInsetRight = insets.right
-            lastInsetBottom = insets.bottom
-            lastImeInsetBottom = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            applyRootPadding()
-            windowInsets
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Api30Impl.setInsetsListener(rootLayout) { left, top, right, bottom ->
+                lastInsetLeft = left
+                lastInsetTop = top
+                lastInsetRight = right
+                lastInsetBottom = bottom
+                applyRootPadding()
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Api21Impl.setInsetsListener(rootLayout) { left, top, right, bottom ->
+                lastInsetLeft = left
+                lastInsetTop = top
+                lastInsetRight = right
+                lastInsetBottom = bottom
+                applyRootPadding()
+            }
         }
 
         flavorSessionHost = BackendFlavor.SessionHost(
@@ -219,7 +218,7 @@ class MainActivity : Activity() {
 
         wireCallbacks()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            backCallback = OnBackInvokedCallback { handleBackNavigation() }
+            backCallback = Api33Impl.createBackCallback(::handleBackNavigation)
             syncBackCallbackState()
         }
         syncDefaultFocus()
@@ -268,7 +267,7 @@ class MainActivity : Activity() {
     private fun applyRootPadding() {
         val tvPadH = if (isTvDevice) dp(tvOverscanPreset.horizontalDp) else 0
         val tvPadV = if (isTvDevice) dp(tvOverscanPreset.verticalDp) else 0
-        val barHandlesBottom = !useVerticalBar && extraKeysBar.isVisible
+        val barHandlesBottom = !useVerticalBar && extraKeysBar.visibility == View.VISIBLE
         rootLayout.setPadding(
             maxOf(lastInsetLeft, tvPadH),
             maxOf(lastInsetTop, tvPadV),
@@ -320,7 +319,7 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (!sessionController.isRunning() || exitBanner.isVisible) {
+        if (!sessionController.isRunning() || exitBanner.visibility == View.VISIBLE) {
             finish()
             return
         }
@@ -380,7 +379,8 @@ class MainActivity : Activity() {
 
         terminalView.onPasteRequested = {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clipText = clipboard?.primaryClip
+            val clipText = runCatching { clipboard?.primaryClip }
+                .getOrNull()
                 ?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)
                 ?.coerceToText(this)
@@ -459,19 +459,15 @@ class MainActivity : Activity() {
             terminalView.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             if (imm != null) {
-                val imeVisible = when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                        ViewCompat.getRootWindowInsets(rootLayout)
-                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-                    }
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH -> {
-                        lastImeInsetBottom > 0
-                    }
-                    else -> {
-                        val visibleRect = Rect()
-                        rootLayout.getWindowVisibleDisplayFrame(visibleRect)
-                        (rootLayout.rootView.height - visibleRect.bottom) > dp(100)
-                    }
+                val imeVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Api30Impl.isImeVisible(rootLayout)
+                } else {
+                    val visibleRect = Rect()
+                    rootLayout.getWindowVisibleDisplayFrame(visibleRect)
+                    val rootView = rootLayout.rootView
+                    val loc = IntArray(2)
+                    rootView.getLocationOnScreen(loc)
+                    ((loc[1] + rootView.height) - visibleRect.bottom) > dp(100)
                 }
                 if (imeVisible) {
                     imm.hideSoftInputFromWindow(terminalView.windowToken, 0)
@@ -534,7 +530,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyBarLayout(vertical: Boolean, restoreBarFocus: Boolean) {
-        val barVisible = extraKeysBar.isVisible
+        val barVisible = extraKeysBar.visibility == View.VISIBLE
         useVerticalBar = vertical
         extraKeysBar.setVerticalSidebar(vertical)
         rootLayout.removeAllViews()
@@ -590,8 +586,10 @@ class MainActivity : Activity() {
             )
         }
 
-        extraKeysBar.isVisible = barVisible
-        barDivider.isVisible = barVisible
+        val barVis = if (barVisible) View.VISIBLE else View.GONE
+        extraKeysBar.visibility = barVis
+        barDivider.visibility = barVis
+        applyRootPadding()
         if (restoreBarFocus && barVisible && !rootLayout.isInTouchMode) {
             extraKeysBar.focusOrientationButton()
         } else {
@@ -600,9 +598,9 @@ class MainActivity : Activity() {
     }
 
     private fun syncDefaultFocus() {
-        if (exitBanner.isVisible) {
+        if (exitBanner.visibility == View.VISIBLE) {
             exitBanner.requestPreferredFocus(monitorMode)
-        } else if (isTvDevice && extraKeysBar.isVisible) {
+        } else if (isTvDevice && extraKeysBar.visibility == View.VISIBLE) {
             if (!extraKeysBar.hasFocus()) {
                 extraKeysBar.focusFirstButton()
             }
@@ -612,7 +610,7 @@ class MainActivity : Activity() {
     }
 
     private fun focusTerminalOrBanner() {
-        if (exitBanner.isVisible) {
+        if (exitBanner.visibility == View.VISIBLE) {
             exitBanner.requestPreferredFocus(monitorMode)
         } else {
             terminalView.requestFocus()
@@ -620,23 +618,22 @@ class MainActivity : Activity() {
     }
 
     private fun toggleTvMenuState() {
-        when (TvMenuState.current(barVisible = extraKeysBar.isVisible).next()) {
-            TvMenuState.BAR_SHOWN -> {
-                tvBarToast?.cancel()
-                extraKeysBar.isVisible = true
-                barDivider.isVisible = true
-                extraKeysBar.focusFirstButton()
+        if (extraKeysBar.visibility == View.VISIBLE) {
+            extraKeysBar.visibility = View.GONE
+            barDivider.visibility = View.GONE
+            barDivider.setBackgroundColor(UiTheme.BORDER)
+            applyRootPadding()
+            focusTerminalOrBanner()
+            tvBarToast?.cancel()
+            tvBarToast = Toast.makeText(this, R.string.toast_tv_bar_hidden, Toast.LENGTH_SHORT).also {
+                it.show()
             }
-            TvMenuState.BAR_HIDDEN -> {
-                extraKeysBar.isVisible = false
-                barDivider.isVisible = false
-                barDivider.setBackgroundColor(UiTheme.BORDER)
-                focusTerminalOrBanner()
-                tvBarToast?.cancel()
-                tvBarToast = Toast.makeText(this, R.string.toast_tv_bar_hidden, Toast.LENGTH_SHORT).also {
-                    it.show()
-                }
-            }
+        } else {
+            tvBarToast?.cancel()
+            extraKeysBar.visibility = View.VISIBLE
+            barDivider.visibility = View.VISIBLE
+            applyRootPadding()
+            extraKeysBar.focusFirstButton()
         }
     }
 
@@ -645,10 +642,12 @@ class MainActivity : Activity() {
             .takeIf { it.exists() }
             ?.absolutePath
 
-    private fun copyTextToClipboard(label: String, text: String, @androidx.annotation.StringRes toastRes: Int = R.string.toast_copied_line) {
+    private fun copyTextToClipboard(label: String, text: String, @StringRes toastRes: Int = R.string.toast_copied_line) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        val copied = clipboard != null && runCatching {
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        }.isSuccess
+        if (copied && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show()
         }
     }
@@ -731,7 +730,7 @@ class MainActivity : Activity() {
             }
             TerminalSessionController.StartResult.HOST_UNAVAILABLE -> Unit
         }
-        if (!exitBanner.isVisible) {
+        if (exitBanner.visibility != View.VISIBLE) {
             syncDefaultFocus()
         }
         syncBackCallbackState()
@@ -748,7 +747,7 @@ class MainActivity : Activity() {
         if (isTvDevice) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        sandboxNoticeBar.isVisible = false
+        sandboxNoticeBar.visibility = View.GONE
         exitBanner.show(status, monitorMode, requestTvFocus = isTvDevice)
         syncBackCallbackState()
     }
@@ -757,17 +756,14 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             return
         }
-        val cb = backCallback as? OnBackInvokedCallback ?: return
+        val cb = backCallback ?: return
         val shouldIntercept = extraKeysBar.hasFocus() ||
-            (sessionController.isRunning() && !exitBanner.isVisible)
+            (sessionController.isRunning() && exitBanner.visibility != View.VISIBLE)
         if (shouldIntercept && !backCallbackRegistered) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                cb,
-            )
+            Api33Impl.registerBackCallback(this, cb)
             backCallbackRegistered = true
         } else if (!shouldIntercept && backCallbackRegistered) {
-            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            Api33Impl.unregisterBackCallback(this, cb)
             backCallbackRegistered = false
         }
     }
@@ -798,17 +794,18 @@ class MainActivity : Activity() {
     }
 
     private fun updateSandboxNoticeVisibility() {
-        sandboxNoticeBar.isVisible =
+        val showSandboxNotice =
             activeBackend == ExecutionBackend.NON_ROOT &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 !sandboxNoticeDismissed &&
-                !exitBanner.isVisible
+                exitBanner.visibility != View.VISIBLE
+        sandboxNoticeBar.visibility = if (showSandboxNotice) View.VISIBLE else View.GONE
     }
 
     private fun copyDebugInfoToClipboard() {
         val pkgInfo = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                Api33Impl.getPackageInfo(packageManager, packageName)
             } else {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0)
@@ -816,13 +813,13 @@ class MainActivity : Activity() {
         }.getOrNull()
         val versionName = pkgInfo?.versionName ?: "unknown"
         val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pkgInfo?.longVersionCode ?: 0L
+            pkgInfo?.let { Api28Impl.getLongVersionCode(it) } ?: 0L
         } else {
             @Suppress("DEPRECATION")
             pkgInfo?.versionCode?.toLong() ?: 0L
         }
         val primaryAbi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+            Api21Impl.primaryAbi()
         } else {
             @Suppress("DEPRECATION")
             Build.CPU_ABI?.takeIf { it.isNotEmpty() } ?: "unknown"
@@ -862,7 +859,7 @@ class MainActivity : Activity() {
     }
 
     private fun showFirstUseGuide() {
-        if (guideDialog?.isShowing == true) {
+        if (activityDestroyed || isFinishing || guideDialog?.isShowing == true) {
             return
         }
         guideDialog = FirstUseGuideDialog.show(
@@ -891,9 +888,7 @@ class MainActivity : Activity() {
         tvBarToast = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (backCallbackRegistered) {
-                (backCallback as? OnBackInvokedCallback)?.let {
-                    onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
-                }
+                backCallback?.let { Api33Impl.unregisterBackCallback(this, it) }
                 backCallbackRegistered = false
             }
             backCallback = null
@@ -904,6 +899,100 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int): Int = UiTheme.dp(this, value)
+
+    @RequiresApi(Build.VERSION_CODES.LOLLIPOP)
+    private object Api21Impl {
+        @Suppress("DEPRECATION")
+        fun configureEdgeToEdge(window: Window) {
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        }
+
+        @Suppress("DEPRECATION")
+        fun setInsetsListener(view: View, onInsets: (Int, Int, Int, Int) -> Unit) {
+            view.setOnApplyWindowInsetsListener { _, windowInsets ->
+                onInsets(
+                    windowInsets.systemWindowInsetLeft,
+                    windowInsets.systemWindowInsetTop,
+                    windowInsets.systemWindowInsetRight,
+                    windowInsets.systemWindowInsetBottom,
+                )
+                windowInsets
+            }
+        }
+
+        fun primaryAbi(): String = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private object Api28Impl {
+        fun getLongVersionCode(pkgInfo: PackageInfo): Long = pkgInfo.longVersionCode
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private object Api29Impl {
+        fun disableNavBarContrast(window: Window) {
+            window.isNavigationBarContrastEnforced = false
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private object Api30Impl {
+        fun configureEdgeToEdge(window: Window) {
+            val decor = window.decorView
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                @Suppress("DEPRECATION")
+                decor.systemUiVisibility =
+                    (decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_STABLE) and
+                        (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()
+                @Suppress("DEPRECATION")
+                window.setDecorFitsSystemWindows(false)
+            }
+            decor.windowInsetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            )
+        }
+
+        fun setInsetsListener(view: View, onInsets: (Int, Int, Int, Int) -> Unit) {
+            view.setOnApplyWindowInsetsListener { _, windowInsets ->
+                val insets = windowInsets.getInsets(
+                    WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or
+                        WindowInsets.Type.ime(),
+                )
+                onInsets(insets.left, insets.top, insets.right, insets.bottom)
+                windowInsets
+            }
+        }
+
+        fun isImeVisible(view: View): Boolean =
+            view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private object Api33Impl {
+        fun createBackCallback(onBack: () -> Unit): Any = OnBackInvokedCallback { onBack() }
+
+        fun registerBackCallback(activity: Activity, callback: Any) {
+            val cb = callback as? OnBackInvokedCallback ?: return
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
+
+        fun unregisterBackCallback(activity: Activity, callback: Any) {
+            val cb = callback as? OnBackInvokedCallback ?: return
+            activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+        }
+
+        fun getPackageInfo(pm: PackageManager, packageName: String): PackageInfo =
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+    }
 
     companion object {
         private const val BUNDLED_HTOP_LIB_NAME = "libhtop_bundled.so"

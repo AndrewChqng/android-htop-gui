@@ -340,16 +340,13 @@ Java_com_andrewchqng_htop_pty_PtyNative_setWindowSize(
     return 0;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_andrewchqng_htop_pty_PtyNative_readFd(
+static jint read_fd_once(
     JNIEnv *env,
-    jclass clazz,
     jint fd,
     jbyteArray buffer,
     jint offset,
     jint length
 ) {
-    (void)clazz;
     if (fd < 0 || !buffer || offset < 0 || length < 0) {
         return -EINVAL;
     }
@@ -488,47 +485,6 @@ Java_com_andrewchqng_htop_pty_PtyNative_sendSignal(
     return -(e2 != 0 ? e2 : e1);
 }
 
-JNIEXPORT jint JNICALL
-Java_com_andrewchqng_htop_pty_PtyNative_bridgeFd(
-    JNIEnv *env,
-    jclass clazz,
-    jint src_fd,
-    jint dst_fd
-) {
-    (void)env;
-    (void)clazz;
-    if (src_fd < 0 || dst_fd < 0) {
-        return -EINVAL;
-    }
-    char buf[8192];
-    for (;;) {
-        ssize_t n;
-        do {
-            n = read(src_fd, buf, sizeof(buf));
-        } while (n < 0 && errno == EINTR);
-        if (n == 0) {
-            return 0;
-        }
-        if (n < 0) {
-            return (errno == EIO) ? 0 : -errno;
-        }
-        ssize_t off = 0;
-        while (off < n) {
-            ssize_t w = write(dst_fd, buf + off, (size_t)(n - off));
-            if (w < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                return -errno;
-            }
-            if (w == 0) {
-                return -EIO;
-            }
-            off += w;
-        }
-    }
-}
-
 JNIEXPORT void JNICALL
 Java_com_andrewchqng_htop_pty_PtyNative_closeFd(
     JNIEnv *env,
@@ -584,8 +540,9 @@ Java_com_andrewchqng_htop_pty_PtyNative_readFdInterruptible(
     jint offset,
     jint length
 ) {
+    (void)clazz;
     if (wake_fd < 0) {
-        return Java_com_andrewchqng_htop_pty_PtyNative_readFd(env, clazz, fd, buffer, offset, length);
+        return read_fd_once(env, fd, buffer, offset, length);
     }
     if (fd < 0 || !buffer || offset < 0 || length < 0) {
         return -EINVAL;
@@ -621,7 +578,7 @@ Java_com_andrewchqng_htop_pty_PtyNative_readFdInterruptible(
         return 0;
     }
 
-    return Java_com_andrewchqng_htop_pty_PtyNative_readFd(env, clazz, fd, buffer, offset, length);
+    return read_fd_once(env, fd, buffer, offset, length);
 }
 
 JNIEXPORT jint JNICALL
@@ -632,9 +589,6 @@ Java_com_andrewchqng_htop_pty_PtyNative_bridgeFdInterruptible(
     jint dst_fd,
     jint wake_fd
 ) {
-    if (wake_fd < 0) {
-        return Java_com_andrewchqng_htop_pty_PtyNative_bridgeFd(env, clazz, src_fd, dst_fd);
-    }
     (void)env;
     (void)clazz;
     if (src_fd < 0 || dst_fd < 0) {
@@ -644,26 +598,28 @@ Java_com_andrewchqng_htop_pty_PtyNative_bridgeFdInterruptible(
     char buf[8192];
     struct pollfd fds[2];
     for (;;) {
-        fds[0].fd = src_fd;
-        fds[0].events = POLLIN;
-        fds[0].revents = 0;
-        fds[1].fd = wake_fd;
-        fds[1].events = POLLIN;
-        fds[1].revents = 0;
+        if (wake_fd >= 0) {
+            fds[0].fd = src_fd;
+            fds[0].events = POLLIN;
+            fds[0].revents = 0;
+            fds[1].fd = wake_fd;
+            fds[1].events = POLLIN;
+            fds[1].revents = 0;
 
-        int pr;
-        do {
-            pr = poll(fds, 2, -1);
-        } while (pr < 0 && errno == EINTR);
+            int pr;
+            do {
+                pr = poll(fds, 2, -1);
+            } while (pr < 0 && errno == EINTR);
 
-        if (pr < 0) {
-            return -errno;
-        }
-        if (fds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) {
-            return 0;
-        }
-        if (!(fds[0].revents & POLLIN)) {
-            return 0;
+            if (pr < 0) {
+                return -errno;
+            }
+            if (fds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) {
+                return 0;
+            }
+            if (!(fds[0].revents & POLLIN)) {
+                return 0;
+            }
         }
 
         ssize_t n;

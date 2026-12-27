@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.util.Log
 import androidx.annotation.Keep
+import com.andrewchqng.htop.pty.ChildProcessKiller
 import com.andrewchqng.htop.pty.PtyNative
 import java.io.File
 import java.io.FileInputStream
@@ -35,6 +36,7 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         val fdLock = ReentrantReadWriteLock()
 
         val exited = AtomicBoolean(false)
+        val exitMonitor = Object()
 
         fun addFdUser() {
             fdUsers.incrementAndGet()
@@ -67,22 +69,12 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
                 PtyNative.signalWakeFd(wFd)
             }
             if (signalChild && pid > 0) {
-                PtyNative.sendSignal(pid, PtyNative.SIGHUP)
-                PtyNative.sendSignal(pid, PtyNative.SIGTERM)
-                PtyNative.sendSignal(pid, PtyNative.SIGCONT)
-                Thread({
-                    try {
-                        Thread.sleep(300)
-                    } catch (_: InterruptedException) {
-                        return@Thread
-                    }
-                    if (!exited.get()) {
-                        PtyNative.sendSignal(pid, PtyNative.SIGKILL)
-                    }
-                }, "htop-shz-kill").apply {
-                    isDaemon = true
-                    start()
-                }
+                ChildProcessKiller.scheduleGracefulKill(
+                    pid = pid,
+                    exited = exited,
+                    exitMonitor = exitMonitor,
+                    threadName = "htop-shz-kill",
+                )
             }
             releaseFdUser()
         }
@@ -209,6 +201,9 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         Thread({
             val status = PtyNative.waitFor(handle.pid)
             handle.exited.set(true)
+            synchronized(handle.exitMonitor) {
+                handle.exitMonitor.notifyAll()
+            }
             try {
                 outBridge.join(150)
             } catch (_: InterruptedException) {
@@ -284,13 +279,19 @@ class ShizukuPtyService : IShizukuPtyService.Stub {
         if (handle.pid <= 0 || handle.exited.get()) {
             return
         }
-        val deadline = System.currentTimeMillis() + 300L
-        while (!handle.exited.get() && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(20L)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                break
+        val deadline = System.nanoTime() + ChildProcessKiller.SIGKILL_TIMEOUT_MS * 1_000_000L
+        synchronized(handle.exitMonitor) {
+            while (!handle.exited.get()) {
+                val remainingMs = (deadline - System.nanoTime()) / 1_000_000L
+                if (remainingMs <= 0L) {
+                    break
+                }
+                try {
+                    handle.exitMonitor.wait(remainingMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
             }
         }
         if (!handle.exited.get()) {

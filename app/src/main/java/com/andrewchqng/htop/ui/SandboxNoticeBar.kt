@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.view.isVisible
 import com.andrewchqng.htop.R
 import com.andrewchqng.htop.pty.BackendFlavor
 import com.andrewchqng.htop.pty.ExecutionBackend
@@ -36,7 +35,7 @@ object SandboxNoticeBar {
         bar.addView(
             msg,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                UiTheme.setMarginEnd(this, UiTheme.dp(context, 6))
+                rightMargin = UiTheme.dp(context, 6)
             },
         )
         val shizukuBackend = BackendFlavor.shizukuBackendOrNull()
@@ -54,7 +53,7 @@ object SandboxNoticeBar {
             bar.addView(
                 shzBtn,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    UiTheme.setMarginEnd(this, UiTheme.dp(context, 6))
+                    rightMargin = UiTheme.dp(context, 6)
                 },
             )
         }
@@ -67,7 +66,7 @@ object SandboxNoticeBar {
             setPadding(UiTheme.dp(context, 6), UiTheme.dp(context, 2), UiTheme.dp(context, 6), UiTheme.dp(context, 2))
             isFocusable = true
             setOnClickListener {
-                bar.isVisible = false
+                bar.visibility = View.GONE
                 onDismiss()
             }
         }

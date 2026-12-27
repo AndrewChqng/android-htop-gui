@@ -1,0 +1,4 @@
+- Shrink APK/AAB size by ~30% via hidden symbol visibility, dead-code stripping, and removing unused AndroidX runtime resources
+- Faster terminal rendering and contiguous ASCII parsing fast-path
+- Fix Android 11+ startup WindowInsetsController timing and harden edge-to-edge/toolbar insets
+- Harden popup lifecycle checks, Android 10+ clipboard handling, and su path resolution

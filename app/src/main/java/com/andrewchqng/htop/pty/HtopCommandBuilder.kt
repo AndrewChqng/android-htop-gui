@@ -10,7 +10,7 @@ enum class MonitorMode(val label: String, val badge: String) {
 
 object HtopCommandBuilder {
 
-    private const val EXTENDED_PATH =
+    internal const val EXTENDED_PATH =
         "/product/bin:/debug_ramdisk:/system_ext/bin:/system/bin:/system/xbin:/sbin:/su/bin:/vendor/bin"
 
     fun shellQuoteSingle(arg: String): String {

@@ -3,9 +3,7 @@ package com.andrewchqng.htop
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import androidx.core.content.edit
 import com.andrewchqng.htop.pty.BackendFlavor
-import com.andrewchqng.htop.pty.BackendSelector
 import com.andrewchqng.htop.pty.ExecutionBackend
 import com.andrewchqng.htop.pty.MonitorMode
 import com.andrewchqng.htop.ui.TvOverscanPreset
@@ -18,13 +16,13 @@ class AppPreferences(context: Context) {
     fun loadFontSizeSp(defaultSp: Float): Float = prefs.getFloat(KEY_FONT_SP, defaultSp)
 
     fun saveFontSizeSp(fontSp: Float) {
-        prefs.edit { putFloat(KEY_FONT_SP, fontSp) }
+        prefs.edit().putFloat(KEY_FONT_SP, fontSp).apply()
     }
 
     fun loadFontId(): String = prefs.getString(KEY_FONT_ID, "").orEmpty()
 
     fun saveFontId(fontId: String) {
-        prefs.edit { putString(KEY_FONT_ID, fontId) }
+        prefs.edit().putString(KEY_FONT_ID, fontId).apply()
     }
 
     fun loadMonitorMode(intent: Intent?, bundledAvailable: Boolean): MonitorMode {
@@ -41,7 +39,7 @@ class AppPreferences(context: Context) {
     fun hasSavedMonitorMode(): Boolean = prefs.contains(KEY_MONITOR_MODE)
 
     fun saveMonitorMode(mode: MonitorMode) {
-        prefs.edit { putString(KEY_MONITOR_MODE, mode.name) }
+        prefs.edit().putString(KEY_MONITOR_MODE, mode.name).apply()
     }
 
     fun hasSavedBackend(): Boolean = prefs.contains(KEY_BACKEND)
@@ -50,28 +48,25 @@ class AppPreferences(context: Context) {
         val saved = runCatching {
             ExecutionBackend.valueOf(prefs.getString(KEY_BACKEND, ExecutionBackend.ROOT.name).orEmpty())
         }.getOrDefault(ExecutionBackend.ROOT)
-        return BackendSelector.selectInitialBackend(
-            preferred = parseRequestedBackend(intent),
-            saved = saved,
-        )
+        return parseRequestedBackend(intent) ?: saved
     }
 
     fun saveBackend(backend: ExecutionBackend) {
-        prefs.edit { putString(KEY_BACKEND, backend.name) }
+        prefs.edit().putString(KEY_BACKEND, backend.name).apply()
     }
 
     fun loadOverscanPreset(intent: Intent?): TvOverscanPreset =
         parseRequestedOverscan(intent) ?: TvOverscanPreset.fromName(prefs.getString(KEY_TV_OVERSCAN, null))
 
     fun saveOverscanPreset(preset: TvOverscanPreset) {
-        prefs.edit { putString(KEY_TV_OVERSCAN, preset.name) }
+        prefs.edit().putString(KEY_TV_OVERSCAN, preset.name).apply()
     }
 
     fun loadBarVertical(intent: Intent?, defaultVertical: Boolean): Boolean =
         parseRequestedBarVertical(intent) ?: prefs.getBoolean(KEY_BAR_VERTICAL, defaultVertical)
 
     fun saveBarVertical(vertical: Boolean) {
-        prefs.edit { putBoolean(KEY_BAR_VERTICAL, vertical) }
+        prefs.edit().putBoolean(KEY_BAR_VERTICAL, vertical).apply()
     }
 
     fun parseRequestedBarVertical(intent: Intent?): Boolean? =
@@ -89,7 +84,7 @@ class AppPreferences(context: Context) {
     fun hasSeenFirstUseGuide(): Boolean = prefs.getBoolean(KEY_GUIDE_SEEN, false)
 
     fun markFirstUseGuideSeen() {
-        prefs.edit { putBoolean(KEY_GUIDE_SEEN, true) }
+        prefs.edit().putBoolean(KEY_GUIDE_SEEN, true).apply()
     }
 
     fun parseRequestedGuide(intent: Intent?): Boolean? =

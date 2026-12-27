@@ -242,8 +242,8 @@ if [ "$API" -lt 26 ]; then
 fi
 CONFIG_SITE_FILE="$WORK_DIR/config.site"
 cat > "$CONFIG_SITE_FILE" <<EOF
-CFLAGS="\${CFLAGS:-} ${COMPAT_CFLAGS}-ffile-prefix-map=$WORK_DIR=/build -fdebug-prefix-map=$WORK_DIR=/build"
-LDFLAGS="\${LDFLAGS:-} -Wl,--build-id=none"
+CFLAGS="\${CFLAGS:-} ${COMPAT_CFLAGS}-fvisibility=hidden -fno-unwind-tables -fno-asynchronous-unwind-tables -ffile-prefix-map=$WORK_DIR=/build -fdebug-prefix-map=$WORK_DIR=/build"
+LDFLAGS="\${LDFLAGS:-} -Wl,--no-export-dynamic -Wl,--build-id=none"
 EOF
 export CONFIG_SITE="$CONFIG_SITE_FILE"
 

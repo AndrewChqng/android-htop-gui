@@ -1,0 +1,4 @@
+- Shrink APK/AAB size by ~32% via hidden symbol visibility, R8 Shizuku tree-shaking, and removing unused runtime resources
+- Fix Android 11+ startup crash in WindowInsetsController and harden API 30-37 edge-to-edge/toolbar insets
+- Faster terminal rendering, ASCII parsing fast-path, and quicker PTY/Shizuku process cleanup
+- Harden popup lifecycle checks, Android 10+ clipboard handling, and su path resolution

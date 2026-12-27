@@ -433,6 +433,9 @@ class TerminalView @JvmOverloads constructor(
             return
         }
 
+        var lastFg = 0
+        var lastTypeface: Typeface? = null
+        var hasLastStyle = false
         for (r in 0 until rows) {
             val rowHasBg = snapRowHasBg[r]
             val rowHasText = snapRowHasText[r]
@@ -515,7 +518,16 @@ class TerminalView @JvmOverloads constructor(
                     continue
                 }
                 val effFg = effectiveFg(snapFg[idx], snapBg[idx], attrs)
-                applyTextStyle(effFg, attrs)
+                val targetTypeface = typefaceFor(attrs)
+                if (!hasLastStyle || effFg != lastFg) {
+                    textPaint.color = effFg
+                    lastFg = effFg
+                }
+                if (!hasLastStyle || targetTypeface !== lastTypeface) {
+                    textPaint.typeface = targetTypeface
+                    lastTypeface = targetTypeface
+                }
+                hasLastStyle = true
 
                 if (cp in 0x21..0x7E) {
                     val startCol = c
@@ -551,7 +563,9 @@ class TerminalView @JvmOverloads constructor(
                             }
                         }
                     }
-                    drawDecorations(canvas, x, x + (c - startCol) * cellWidth, top, bottom, baseline, effFg, attrs)
+                    if (hasDecor) {
+                        drawDecorations(canvas, x, x + (c - startCol) * cellWidth, top, bottom, baseline, effFg, attrs)
+                    }
                 } else {
                     val isWide = (c + 1 < cols && snapChars[idx + 1] == TerminalBuffer.WIDE_CONTINUATION)
                     val charCount = Character.toChars(cp, rowCharScratch, 0)
@@ -564,7 +578,9 @@ class TerminalView @JvmOverloads constructor(
                         val drawX = x + (widthCells * cellWidth - glyphW) * 0.5f
                         canvas.drawText(rowCharScratch, 0, charCount, drawX, baseline, textPaint)
                     }
-                    drawDecorations(canvas, x, x + widthCells * cellWidth, top, bottom, baseline, effFg, attrs)
+                    if (hasDecor) {
+                        drawDecorations(canvas, x, x + widthCells * cellWidth, top, bottom, baseline, effFg, attrs)
+                    }
                     c += widthCells
                 }
             }
@@ -599,11 +615,10 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
-    private fun applyTextStyle(fgColor: Int, attrs: Int) {
-        textPaint.color = fgColor
+    private fun typefaceFor(attrs: Int): Typeface {
         val bold = (attrs and TerminalBuffer.ATTR_BOLD) != 0
         val italic = (attrs and TerminalBuffer.ATTR_ITALIC) != 0
-        textPaint.typeface = when {
+        return when {
             bold && italic -> boldItalicTypeface
             bold -> boldTypeface
             italic -> italicTypeface
@@ -690,15 +705,21 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
-    private fun readLogicalLineAndPid(rowZeroBased: Int): Triple<String, Int?, Boolean> {
+    private fun readLogicalLineAndPid(
+        rowZeroBased: Int? = null,
+        fallbackToSnapshot: Boolean = false,
+    ): Triple<String, Int?, Boolean> {
         val emu = emulator ?: return Triple("", null, false)
         return synchronized(emu.lock) {
             val buf = emu.buffer
             if (buf.rows <= 0) {
                 return@synchronized Triple("", null, false)
             }
-            val target = rowZeroBased.coerceIn(0, buf.rows - 1)
+            val target = (rowZeroBased ?: buf.cursorRow).coerceIn(0, buf.rows - 1)
             val text = buf.logicalLineText(target)
+            if (fallbackToSnapshot && text.isBlank()) {
+                return@synchronized Triple(buf.snapshotText(), null, false)
+            }
             val mayBeTruncated = buf.isLogicalLineFullWidth(target)
             val pid = if (enablePidLookup) {
                 ProcessRowParser.extractPid(buf.rows, buf::rowText, target)
@@ -1091,26 +1112,7 @@ class TerminalView @JvmOverloads constructor(
                 }
 
                 KeyEvent.KEYCODE_C -> if (shift && onCopyLine != null) {
-                    val emu = emulator
-                    val (text, pid, mayBeTruncated) = if (emu != null) {
-                        synchronized(emu.lock) {
-                            val buf = emu.buffer
-                            val line = buf.logicalLineText(buf.cursorRow)
-                            if (line.isNotBlank()) {
-                                val truncated = buf.isLogicalLineFullWidth(buf.cursorRow)
-                                val pid = if (enablePidLookup) {
-                                    ProcessRowParser.extractPid(buf.rows, buf::rowText, buf.cursorRow)
-                                } else {
-                                    null
-                                }
-                                Triple(line, pid, truncated)
-                            } else {
-                                Triple(buf.snapshotText(), null, false)
-                            }
-                        }
-                    } else {
-                        Triple("", null, false)
-                    }
+                    val (text, pid, mayBeTruncated) = readLogicalLineAndPid(fallbackToSnapshot = true)
                     if (text.isNotBlank()) {
                         onCopyLine?.invoke(text, pid, mayBeTruncated)
                     }

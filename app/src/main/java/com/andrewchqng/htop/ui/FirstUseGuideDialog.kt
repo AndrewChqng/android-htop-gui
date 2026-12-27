@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.annotation.RequiresApi
 import com.andrewchqng.htop.R
 
 object FirstUseGuidePolicy {
@@ -130,7 +131,7 @@ object FirstUseGuideDialog {
                 addView(
                     debugBtn,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UiTheme.dp(activity, 36)).apply {
-                        UiTheme.setMarginEnd(this, UiTheme.dp(activity, 8))
+                        rightMargin = UiTheme.dp(activity, 8)
                     },
                 )
             }
@@ -154,18 +155,11 @@ object FirstUseGuideDialog {
 
     fun resize(activity: Activity, dialog: Dialog, isTvDevice: Boolean) {
         dialog.window?.apply {
-            val availWidthPx: Int
-            val availHeightPx: Int
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val wmMetrics = activity.windowManager.currentWindowMetrics
-                val insets = wmMetrics.windowInsets.getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
-                )
-                availWidthPx = (wmMetrics.bounds.width() - insets.left - insets.right).coerceAtLeast(1)
-                availHeightPx = (wmMetrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(1)
+            val (availWidthPx, availHeightPx) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Api30Impl.availableBounds(activity)
             } else {
-                availWidthPx = activity.resources.displayMetrics.widthPixels
-                availHeightPx = activity.resources.displayMetrics.heightPixels
+                activity.resources.displayMetrics.widthPixels to
+                    activity.resources.displayMetrics.heightPixels
             }
             val widthPx = (availWidthPx * if (isTvDevice) 0.72f else 0.90f).toInt()
             val maxHeightPx = (availHeightPx * 0.85f).toInt()
@@ -175,6 +169,19 @@ object FirstUseGuideDialog {
                     setLayout(widthPx, maxHeightPx)
                 }
             }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private object Api30Impl {
+        fun availableBounds(activity: Activity): Pair<Int, Int> {
+            val wmMetrics = activity.windowManager.currentWindowMetrics
+            val insets = wmMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+            val width = (wmMetrics.bounds.width() - insets.left - insets.right).coerceAtLeast(1)
+            val height = (wmMetrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(1)
+            return width to height
         }
     }
 }

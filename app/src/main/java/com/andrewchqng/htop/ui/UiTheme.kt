@@ -9,7 +9,6 @@ import android.util.StateSet
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Toast
 import java.lang.ref.WeakReference
 
@@ -88,11 +87,8 @@ object UiTheme {
         view: View,
         text: CharSequence,
         allowLongPress: Boolean = true,
-        updateContentDescription: Boolean = true,
     ) {
-        if (updateContentDescription) {
-            view.contentDescription = text
-        }
+        view.contentDescription = text
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && allowLongPress) {
             view.tooltipText = text
             return
@@ -121,14 +117,6 @@ object UiTheme {
     fun cancelHelpToast() {
         activeHelpToast?.get()?.cancel()
         activeHelpToast = null
-    }
-
-    fun setMarginEnd(params: ViewGroup.MarginLayoutParams, px: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            params.marginEnd = px
-        } else {
-            params.rightMargin = px
-        }
     }
 
     fun createBannerButtonDrawable(context: Context): Drawable {

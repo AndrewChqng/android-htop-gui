@@ -66,15 +66,90 @@ class TerminalEmulator(
             val prevCol = buffer.cursorCol
             val prevVis = buffer.cursorVisible
             val len = length.coerceIn(0, data.size)
-            for (i in 0 until len) {
+            var i = 0
+            while (i < len) {
                 val b = data[i].toInt() and 0xFF
+                if (b in 0x20..0x7E &&
+                    state == State.GROUND &&
+                    utf8Remaining == 0 &&
+                    !buffer.pendingWrap &&
+                    !buffer.insertMode &&
+                    !(if (buffer.useG1) buffer.g1DecGraphics else buffer.g0DecGraphics)
+                ) {
+                    i = processAsciiRun(data, i, len)
+                    continue
+                }
                 processByte(b)
+                i++
             }
             return buffer.hasDirtyRows() ||
                 buffer.cursorRow != prevRow ||
                 buffer.cursorCol != prevCol ||
                 buffer.cursorVisible != prevVis
         }
+    }
+
+    private fun processAsciiRun(data: ByteArray, startIdx: Int, len: Int): Int {
+        val buf = buffer
+        val cols = buf.cols
+        val startCol = buf.cursorCol
+        val row = buf.cursorRow
+        val maxWrite = cols - startCol
+        if (maxWrite <= 0) {
+            processByte(data[startIdx].toInt() and 0xFF)
+            return startIdx + 1
+        }
+        val scr = buf.active
+        val rowOff = row * cols
+        val chars = scr.chars
+        val fgArr = scr.fg
+        val bgArr = scr.bg
+        val attrsArr = scr.attrs
+        val fg = buf.curFg
+        val bg = buf.curBg
+        val attrs = buf.curAttrs.toByte()
+
+        if (startCol > 0 && chars[rowOff + startCol] == TerminalBuffer.WIDE_CONTINUATION) {
+            val prev = rowOff + startCol - 1
+            chars[prev] = ' '.code
+            fgArr[prev] = 0
+            attrsArr[prev] = 0
+        }
+
+        var idx = startIdx
+        var col = startCol
+        var lastCp = lastPrintedCodePoint
+        while (idx < len && col < cols) {
+            val b = data[idx].toInt() and 0xFF
+            if (b !in 0x20..0x7E) {
+                break
+            }
+            val cell = rowOff + col
+            chars[cell] = b
+            fgArr[cell] = fg
+            bgArr[cell] = bg
+            attrsArr[cell] = attrs
+            lastCp = b
+            col++
+            idx++
+        }
+
+        if (col < cols && chars[rowOff + col] == TerminalBuffer.WIDE_CONTINUATION) {
+            val next = rowOff + col
+            chars[next] = ' '.code
+            fgArr[next] = 0
+            attrsArr[next] = 0
+        }
+
+        lastPrintedCodePoint = lastCp
+        if (col >= cols) {
+            buf.cursorCol = cols - 1
+            buf.pendingWrap = buf.autoWrap
+        } else {
+            buf.cursorCol = col
+        }
+        buf.markRowDirty(row)
+        return idx
     }
 
     private fun processByte(b: Int) {

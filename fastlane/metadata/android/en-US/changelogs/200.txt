@@ -1,0 +1,4 @@
+- Shrink APK/AAB size by ~28% via hidden symbol visibility, dead-code stripping, and removing unused runtime/icon resources
+- Faster terminal rendering and contiguous ASCII parsing fast-path
+- Harden cross-API window insets, popup lifecycle checks, clipboard focus handling, and multi-window IME detection
+- Faster child process cleanup and extended su binary path resolution

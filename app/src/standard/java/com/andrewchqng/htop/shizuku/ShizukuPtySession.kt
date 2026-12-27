@@ -3,11 +3,11 @@ package com.andrewchqng.htop.shizuku
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
-import androidx.core.content.pm.PackageInfoCompat
 import com.andrewchqng.htop.pty.PtyNative
 import com.andrewchqng.htop.pty.QueuedFdWriter
 import com.andrewchqng.htop.pty.TerminalSession
@@ -393,10 +393,13 @@ class ShizukuPtySession(
             cachedArgs?.let { return it }
             val serviceVersion = runCatching {
                 val pkgInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
-                PackageInfoCompat.getLongVersionCode(pkgInfo).toInt()
-            }.getOrElse {
-                appContext.resources.getInteger(com.andrewchqng.htop.R.integer.app_version_code)
-            }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pkgInfo.longVersionCode.toInt()
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgInfo.versionCode
+                }
+            }.getOrDefault(1)
             return Shizuku.UserServiceArgs(
                 ComponentName(appContext, ShizukuPtyService::class.java),
             )

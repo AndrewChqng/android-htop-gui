@@ -282,4 +282,39 @@ class TerminalEmulatorTest {
         emu.buffer.clearRows(0, 1)
         assertEquals(false, emu.buffer.isRowWrapped(0))
     }
+
+    @Test
+    fun testAsciiFastPathWideCharOverlapPendingWrapAndRep() {
+        val emu = TerminalEmulator(initialCols = 6, initialRows = 2)
+        feed(emu, "ab漢字")
+        // Overwrite right half of 漢 (col 3) and left half of 字 (col 4) with ASCII run
+        feed(emu, "\u001B[1;4Hxy")
+        assertEquals("ab xy", emu.buffer.rowText(0))
+        assertEquals(0, emu.buffer.active.fg[2])
+        assertEquals(0.toByte(), emu.buffer.active.attrs[2])
+        assertEquals(0, emu.buffer.active.fg[5])
+        assertEquals(0.toByte(), emu.buffer.active.attrs[5])
+
+        // Right-margin pendingWrap and REP after ASCII run
+        feed(emu, "\u001B[2;4HAB")
+        feed(emu, "C")
+        assertEquals(1, emu.buffer.cursorRow)
+        assertEquals(5, emu.buffer.cursorCol)
+        assertTrue(emu.buffer.pendingWrap)
+        assertEquals("   ABC", emu.buffer.rowText(1))
+
+        feed(emu, "\u001B[2;1HZ\u001B[2b")
+        assertEquals("ZZZABC", emu.buffer.rowText(1))
+    }
+
+    @Test
+    fun testAsciiFastPathWithMixedSgrAndUtf8() {
+        val emu = TerminalEmulator(initialCols = 16, initialRows = 2)
+        feed(emu, "\u001B[32mhello\u001B[0m├─\u001B[31mworld")
+        assertEquals("hello├─world", emu.buffer.rowText(0))
+        assertEquals(TerminalColors.ansi16(2), emu.buffer.active.fg[0])
+        assertEquals(TerminalColors.ansi16(2), emu.buffer.active.fg[4])
+        assertEquals(0, emu.buffer.active.fg[5])
+        assertEquals(TerminalColors.ansi16(1), emu.buffer.active.fg[7])
+    }
 }

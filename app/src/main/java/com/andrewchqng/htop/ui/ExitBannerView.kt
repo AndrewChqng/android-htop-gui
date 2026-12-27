@@ -135,10 +135,7 @@ class ExitBannerView(
         preferred?.requestFocus()
     }
 
-    private fun makeBannerButton(label: String, onClick: () -> Unit): Button =
-        makeBannerButton(label, null, onClick)
-
-    private fun makeBannerButton(label: String, helpText: String?, onClick: () -> Unit): Button =
+    private fun makeBannerButton(label: String, helpText: String? = null, onClick: () -> Unit): Button =
         Button(context).apply {
             text = label
             isAllCaps = false
@@ -152,7 +149,7 @@ class ExitBannerView(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 dp(32),
             ).apply {
-                UiTheme.setMarginEnd(this, dp(6))
+                rightMargin = dp(6)
             }
             if (!helpText.isNullOrEmpty()) {
                 UiTheme.attachHelpLabel(this, helpText)

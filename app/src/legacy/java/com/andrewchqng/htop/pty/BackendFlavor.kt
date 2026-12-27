@@ -8,9 +8,6 @@ import java.io.File
 
 object BackendFlavor {
 
-    const val SUPPORTS_SHIZUKU = false
-    const val FLAVOR_NAME = "legacy"
-
     fun menuOptions(context: android.content.Context): List<Pair<ExecutionBackend, String>> = listOf(
         BackendFlavorCommon.rootOption(context),
         BackendFlavorCommon.userOption(context),
@@ -36,7 +33,7 @@ object BackendFlavor {
 
     fun addExtraBannerButtons(
         @Suppress("UNUSED_PARAMETER") row: LinearLayout,
-        @Suppress("UNUSED_PARAMETER") makeButton: (String, () -> Unit) -> Button,
+        @Suppress("UNUSED_PARAMETER") makeButton: (String, String?, () -> Unit) -> Button,
         @Suppress("UNUSED_PARAMETER") onSelect: (ExecutionBackend) -> Unit,
     ) = Unit
 

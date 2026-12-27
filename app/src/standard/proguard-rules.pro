@@ -1,7 +1,5 @@
--keep class com.andrewchqng.htop.shizuku.ShizukuPtyService { *; }
--keep class com.andrewchqng.htop.shizuku.IShizukuPtyService { *; }
--keep class com.andrewchqng.htop.shizuku.IShizukuPtyService$** { *; }
--keep class com.andrewchqng.htop.shizuku.IShizukuPtyCallback { *; }
--keep class com.andrewchqng.htop.shizuku.IShizukuPtyCallback$** { *; }
--keep class rikka.shizuku.** { *; }
--keep class moe.shizuku.** { *; }
+-keep class com.andrewchqng.htop.shizuku.ShizukuPtyService {
+    public <init>();
+    public <init>(android.content.Context);
+    public void destroy();
+}

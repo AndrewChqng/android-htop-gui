@@ -14,14 +14,14 @@ android {
     compileSdk = 37
     ndkVersion = if (enableClassic) "23.2.8568313" else "28.2.13676358"
 
-    val baseVersionCode = 19
+    val baseVersionCode = 20
 
     defaultConfig {
         applicationId = "com.andrewchqng.htop"
         minSdk = 24
         targetSdk = 37
         versionCode = baseVersionCode * 10 + 2
-        versionName = "1.5.11"
+        versionName = "1.5.12"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -32,7 +32,6 @@ android {
             isDefault = true
             minSdk = 24
             versionCode = baseVersionCode * 10 + 2
-            resValue("integer", "app_version_code", (baseVersionCode * 10 + 2).toString())
             resValue("string", "flavor_name", "standard")
             proguardFile("src/standard/proguard-rules.pro")
         }
@@ -40,7 +39,6 @@ android {
             dimension = "distribution"
             minSdk = 21
             versionCode = baseVersionCode * 10 + 1
-            resValue("integer", "app_version_code", (baseVersionCode * 10 + 1).toString())
             resValue("string", "flavor_name", "legacy")
             versionNameSuffix = "-legacy"
         }
@@ -49,9 +47,9 @@ android {
                 dimension = "distribution"
                 minSdk = 16
                 versionCode = baseVersionCode * 10
-                resValue("integer", "app_version_code", (baseVersionCode * 10).toString())
                 resValue("string", "flavor_name", "classic")
                 versionNameSuffix = "-classic"
+                vectorDrawables.generatedDensities("mdpi", "hdpi", "xhdpi")
             }
         }
     }
@@ -135,6 +133,12 @@ android {
     packaging {
         // Required so libhtop_bundled.so is extracted to nativeLibraryDir and executable via execve().
         jniLibs.useLegacyPackaging = true
+        resources.excludes += setOf(
+            "kotlin/**",
+            "DebugProbesKt.bin",
+            "META-INF/*.version",
+            "META-INF/com/android/build/gradle/**",
+        )
     }
 
     dependenciesInfo {
@@ -302,13 +306,9 @@ tasks.register("lintDebug") {
 }
 
 dependencies {
-    "standardImplementation"("androidx.core:core-ktx:1.20.0")
+    compileOnly("androidx.annotation:annotation:1.9.1")
     "standardImplementation"("dev.rikka.shizuku:api:13.1.5")
     "standardImplementation"("dev.rikka.shizuku:provider:13.1.5")
-    "legacyImplementation"("androidx.core:core-ktx:1.15.0")
-    if (enableClassic) {
-        "classicImplementation"("androidx.core:core-ktx:1.12.0")
-    }
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core-ktx:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
