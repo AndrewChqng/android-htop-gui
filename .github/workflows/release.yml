@@ -66,6 +66,28 @@ jobs:
             assembleRelease \
             --console=plain
 
+      - name: Verify APK ELF symbols, 16 KB alignment, and reproducibility
+        run: |
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          READELF="$sdk_root/ndk/${{ env.NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          bash scripts/verify-release-artifacts.sh "$READELF" "$sdk_root"
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          NS = "{http://schemas.android.com/apk/res/android}"
+          def inspect(flavor, cap):
+              manifest = pathlib.Path(f"app/build/intermediates/merged_manifest/{flavor}Release/process{cap}ReleaseMainManifest/AndroidManifest.xml")
+              root = ET.parse(manifest).getroot()
+              vc = int(root.attrib[f"{NS}versionCode"])
+              min_sdk = int(root.find("uses-sdk").attrib[f"{NS}minSdkVersion"])
+              return vc, min_sdk
+          leg_vc, leg_sdk = inspect("legacy", "Legacy")
+          std_vc, std_sdk = inspect("standard", "Standard")
+          assert leg_sdk == 21, f"Expected legacy APK minSdk 21, got {leg_sdk}"
+          assert std_sdk == 24, f"Expected standard APK minSdk 24, got {std_sdk}"
+          assert leg_vc < std_vc, f"Expected legacy versionCode ({leg_vc}) < standard ({std_vc})"
+          print(f"Verified APKs: legacy(minSdk={leg_sdk}, vc={leg_vc}) < standard(minSdk={std_sdk}, vc={std_vc})")
+          PY
+
       - name: Build and verify unified Play Store AAB (standard minSdk=21)
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
@@ -96,28 +118,6 @@ jobs:
       - name: Clean up signing keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
-
-      - name: Verify APK ELF symbols, 16 KB alignment, and reproducibility
-        run: |
-          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          READELF="$sdk_root/ndk/${{ env.NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          bash scripts/verify-release-artifacts.sh "$READELF" "$sdk_root"
-          python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
-          NS = "{http://schemas.android.com/apk/res/android}"
-          def inspect(flavor, cap):
-              manifest = pathlib.Path(f"app/build/intermediates/merged_manifest/{flavor}Release/process{cap}ReleaseMainManifest/AndroidManifest.xml")
-              root = ET.parse(manifest).getroot()
-              vc = int(root.attrib[f"{NS}versionCode"])
-              min_sdk = int(root.find("uses-sdk").attrib[f"{NS}minSdkVersion"])
-              return vc, min_sdk
-          leg_vc, leg_sdk = inspect("legacy", "Legacy")
-          std_vc, std_sdk = inspect("standard", "Standard")
-          assert leg_sdk == 21, f"Expected legacy APK minSdk 21, got {leg_sdk}"
-          assert std_sdk == 24, f"Expected standard APK minSdk 24, got {std_sdk}"
-          assert leg_vc < std_vc, f"Expected legacy versionCode ({leg_vc}) < standard ({std_vc})"
-          print(f"Verified APKs: legacy(minSdk={leg_sdk}, vc={leg_vc}) < standard(minSdk={std_sdk}, vc={std_vc})")
-          PY
 
       - name: Verify APK signatures
         run: |
